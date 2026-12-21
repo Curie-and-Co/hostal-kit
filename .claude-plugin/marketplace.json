@@ -1,0 +1,14 @@
+{
+  "name": "hostal",
+  "owner": { "name": "Curie and Co" },
+  "metadata": {
+    "description": "Claude Code plugins for The Hostal Service."
+  },
+  "plugins": [
+    {
+      "name": "hostal",
+      "source": "./plugins/hostal",
+      "description": "Connect or build a website for The Hostal Service (Content-only copy sets, landing pages, Live Preview, deploy hooks, site MCP)."
+    }
+  ]
+}

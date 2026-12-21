@@ -1,0 +1,286 @@
+---
+name: hostal-site-integration
+description: Reconfigure or build a website to integrate with The Hostal Service (Hostal CMS + Cloudflare edge). Use when onboarding an existing site (React, Next.js, Astro, Vite, static HTML, Cloudflare Workers) to Hostal's Content-only mode, wiring Site copy (`copy-sets`), adding CMS-managed landing pages (`/_data/<slug>.json`), enabling Live Preview (`?hostalPreview=1`), configuring deploy hooks, hybrid `fallbackOrigin`, or site-scoped MCP access.
+---
+
+# Hostal Site Integration Skill
+
+Use this skill when setting up or reconfiguring a website to use **The Hostal Service** (`app.hostalservice.net` / `<subdomain>.hostalservice.dev`).
+
+The public copy of this skill and the client file is the `Curie-and-Co/hostal-kit` repository (https://github.com/Curie-and-Co/hostal-kit). If you are working in a client site's repository, the copy there may be newer than the one you loaded: `curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/plugins/hostal/skills/hostal-site-integration/SKILL.md`. (Hostal admins: the source it is copied from is `.agents/skills/hostal-site-integration/SKILL.md` in the private Hostal repository.)
+
+## 0. Who Does What
+
+Connecting a site has two halves. You (the agent in the client site's repository) do the code half. A Hostal platform admin (Curie and Co) does the Hostal half, because only platform admins can create sites, set Delivery and Preview URL, and load a copy manifest. Never try to do the admin half yourself, and never ask for Hostal admin credentials.
+
+| Step | Who | Where |
+| --- | --- | --- |
+| Audit the site, decide what editors may change | You (confirm the list with the person) | Client repo |
+| Write `copy-manifest.json` and wire the code (fetch, defaults, Live Preview, CSP) | You | Client repo, one PR |
+| Create the site in Hostal, set **Delivery = Content only** and **Preview URL** | Hostal admin | `app.hostalservice.net/admin` → Sites |
+| Load the manifest (`copy-sync`) | Hostal admin | `copy-sync` (production runner moving to Cloudflare; see vedi `docs/cloudflare-port.md`) |
+| Invite editors, optional deploy hooks and MCP token | Hostal admin / site owner | `/admin` and Studio |
+| Check Live Preview and a real publish end to end | You and the person | Preview URL + Hostal |
+
+Your PR description must end with the **Hostal admin hand-off** block from section 9 so the admin has everything in one place.
+
+## Workflow at a Glance
+
+1. **Recon** the client repo (section 1a). Do not change anything yet.
+2. **Pick a mode** (section 1). Most existing apps want A (Site copy) only.
+3. **Propose the editable list** to the person: per page, which headings, paragraphs, buttons, links and images. Keep layout, auth, prices, legal text and anything computed in code unless they ask.
+4. **Write the manifest** and move each default string into one place the code reads from (section 3).
+5. **Wire fetch + fallback + Live Preview + CSP** using `@hostal/client` (section 3, step 3).
+6. **Test** with Hostal unreachable, then with the local Hostal loop or the real site (section 8).
+7. **Open one PR** with the hand-off block (section 9).
+
+## 1. Choose the Right Integration Mode
+
+Pick the mode that matches how the site is hosted:
+
+| Mode | Hostal `delivery` | When to use | What the client site does |
+| --- | --- | --- | --- |
+| **A. Content-only: Site copy (`copy-sets`)** | `content` | Existing custom app (e.g. React/Vite/Next/Cloudflare Worker) where layout & interactivity stay in code and editors only edit approved text, links, and images. | Defines `copy-manifest.json`, fetches `/_data/copy/<slug>.json`, falls back to built-in defaults, wires `?hostalPreview=1`. |
+| **B. Content-only: Landing pages (`pages`)** | `content` | Existing custom app that also wants editors to assemble campaign/landing pages out of Hostal's visual blocks (`sections[]`). | Fetches `/_data/<slug>.json` (or `/_data/index.json` for `home`), renders `sections[]` with app-native components, wires `?hostalPreview=1`. |
+| **C. Static site + Deploy hooks** | `content` | Static Astro/Next/Vite site hosted on Cloudflare Pages, Vercel, Netlify, or GitHub Pages that reads Hostal JSON at **build time**. | Fetches `/_data/copy/<slug>.json` and `/_data/<slug>.json` during build; registers a deploy hook URL in Hostal Sites so publishes trigger rebuilds. |
+| **D. Hybrid (`fallbackOrigin`)** | `pages` | Marketing pages hosted on Hostal's Cloudflare edge, while unmatched/dynamic routes (e.g. `/shop/*`, `/api/*`) reverse-proxy to an external app. | Platform admin sets `fallbackOrigin` (pure `https://` origin, no path) on the Site. |
+
+A single Content-only site commonly combines **A + B** (locked `copy-sets` for core app pages + `pages` for new campaign landing pages).
+
+### 1a. Recon the client repository first
+
+Answer these before writing code, and put the answers in your PR description:
+- **Framework and rendering:** SPA (Vite/CRA), SSR (Next.js, Remix, Astro server), static build (Astro/Next export), or plain HTML. This decides where the fetch runs (section 3, step 3).
+- **Hosting and headers:** where responses get their headers (Cloudflare Worker, `_headers` file, `next.config` headers, Vercel/Netlify config, nginx). This is where `frame-ancestors` goes. Look for an existing CSP and any `X-Frame-Options`.
+- **Where copy lives today:** inline JSX strings, a content/data folder, i18n files, a headless CMS, WordPress. Reuse an existing content file as the defaults source when there is one.
+- **Staging / preview address:** an `https://` origin Live Preview can open (becomes the site's **Preview URL**). Branch preview URLs change per branch, so prefer a stable staging address.
+- **Repo rules:** read `CLAUDE.md` / `AGENTS.md` / `CONTRIBUTING.md`. Some repos forbid touching worker, headers, or package files without the owner's OK. If the CSP lives in a protected file, make the change in a separate clearly-marked commit and call it out in the PR rather than skipping it.
+- **Tests that pin content:** snapshot tests or repo-scan tests may break when strings move. Update fixtures only when the repo allows it; never delete a test to make it pass.
+
+---
+
+## 2. Edge Data & Media Contracts
+
+Every published asset is served from the site's Hostal origin (`https://<subdomain>.hostalservice.dev`, custom domain, or `http://<subdomain>.localhost:8080` locally):
+
+| Resource | Edge URL | Shape |
+| --- | --- | --- |
+| **Site copy set** | `/_data/copy/<slug>.json` | `{ "kind": "copy", "path": "/copy/<slug>", "slug": "<slug>", "title": "...", "copy": { "<key>": "<value>" } }` |
+| **Home page** (`slug: "home"`) | `/_data/index.json` | `PageData` (`title`, `description`, `sections[]`, `blocks[]`, `posts[]`, `theme`, `chrome`) |
+| **Other page** | `/_data/<slug>.json` | `PageData` |
+| **Blog post** | `/_data/posts/<slug>.json` | `PageData` (`kind: "post"`, `date`, `blocks[]`) |
+| **Uploaded media** | `/_media/<encoded-filename>` | Binary asset; image copy entries return `/_media/<filename>` when uploaded media is set |
+
+**Critical resilience rule:** Always keep built-in defaults in the client app and catch fetch errors silently. If Hostal has not published a document yet or is unreachable, the site must render its built-in defaults without crashing or showing a blank screen.
+
+---
+
+## 3. Reconfiguring a Site for Site Copy (`copy-sets`)
+
+### Step 1: Audit editable copy & create `copy-manifest.json`
+Identify every headline, paragraph, CTA label, link URL, and image that non-technical editors should be able to change without touching layout or code. Keep dynamic/computed UI chrome, auth flows, and component structure in code.
+
+Create `copy-manifest.json` in the client repo root (or `src/hostal/copy-manifest.json`):
+
+```json
+{
+  "pages": [
+    {
+      "slug": "home",
+      "title": "Home page",
+      "previewPath": "/",
+      "entries": [
+        {
+          "key": "hero.title",
+          "label": "Hero heading",
+          "kind": "text",
+          "default": "Evidence-informed metabolic health",
+          "help": "Main headline at the top of the home page."
+        },
+        {
+          "key": "hero.subtitle",
+          "label": "Hero subtitle",
+          "kind": "paragraph",
+          "default": "Practical education for coaches, clinicians, and everyday learners."
+        },
+        {
+          "key": "hero.ctaHref",
+          "label": "Hero button link",
+          "kind": "url",
+          "default": "/classes"
+        },
+        {
+          "key": "hero.image",
+          "label": "Hero photo",
+          "kind": "image",
+          "default": "/images/hero.jpg"
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Manifest validation rules (enforced by Hostal):**
+- `slug`: lowercase letters, digits, single hyphens (`/^[a-z0-9]+(?:-[a-z0-9]+)*$/`), unique per manifest.
+- `previewPath`: optional relative path starting with `/` (e.g. `/`, `/classes`), no protocol or `//`.
+- `key`: `/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i`, max 100 chars, unique per page.
+- `kind`: one of `"text"` (single line, no `\r`/`\n`, max 300 chars), `"paragraph"` (max 5000 chars), `"url"` (relative `/...` or `https://...`, max 2000 chars), `"image"` (relative `/...` or `https://...`, max 2000 chars).
+- `default`: required string that passes validation for its `kind`.
+
+### Step 2: Sync the manifest into Hostal (Hostal admins only)
+This needs the Hostal database, so a Hostal platform admin runs it, not the client-repo agent. In production it is being moved to Cloudflare with the rest of Hostal (see vedi `docs/cloudflare-port.md`); it takes the site's short name and the manifest URL. Your job is to make the manifest reachable at a stable `https://` URL and put that URL in the hand-off block (section 9). A raw GitHub URL of a private repo will not work (it needs a token), so for private repos serve the file from the staging site, for example by putting it in the public/static folder so it is at `https://staging.example.com/copy-manifest.json`. Locally, from the vedi repo, `copy-sync` (creates new sets published with defaults; drafts structural changes on existing sets while preserving every value editors already wrote):
+
+```sh
+HOSTAL_COPY_SITE=<subdomain-or-publicId> \
+HOSTAL_COPY_MANIFEST=<path-or-https-url-to-copy-manifest.json> \
+pnpm --filter @hostal/cms copy-sync
+```
+
+Inline JSON is also supported via `HOSTAL_COPY_MANIFEST_JSON`.
+
+### Step 3: Wire fetching, defaults, and Live Preview in the client app
+
+**Environment configuration:**
+- `HOSTAL_SITE_ORIGIN` (e.g. `VITE_HOSTAL_SITE_ORIGIN` / `NEXT_PUBLIC_HOSTAL_SITE_ORIGIN`): `https://<subdomain>.hostalservice.dev` (or `http://<subdomain>.localhost:8080` locally).
+- `HOSTAL_CMS_ORIGIN`: `https://app.hostalservice.net` (add `http://localhost:3000` in local dev).
+
+**Use the `@hostal/client` SDK (recommended):**
+`@hostal/client` is one zero-dependency TypeScript file, published in the public Hostal kit. It is not on npm, so vendor it: copy it into the client repo (for example `src/hostal/client.ts`) and add a first-line comment with the date you copied it. Do not add a package dependency for it.
+
+```sh
+mkdir -p src/hostal
+curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/client/hostal-client.ts > src/hostal/client.ts
+```
+
+It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `resolveMediaUrl`, `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, onCopy, onPage, onHighlight })`, which does the handshake, origin check and click-to-edit for you and returns a cleanup function. For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
+
+If you cannot download it, implement the same behavior from the rules below.
+
+**Runtime behavior to implement (or check the SDK does):**
+1. **Fetch published copy:** `GET ${siteOrigin}/_data/copy/${encodeURIComponent(slug)}.json` with `Accept: application/json`. Merge `payload.copy` over the page's built-in defaults (only overriding non-empty strings).
+2. **Resolve edge media paths:** If an `image` value starts with `/_media/`, prefix it with `${siteOrigin}` so `<img src>` loads from Hostal's edge.
+3. **Validate URLs before rendering:** For `url` entries, only apply values starting with `/` (not `//`) or `https://`. Never allow `javascript:` URLs. Never inject copy via `dangerouslySetInnerHTML`.
+4. **Live Preview (`?hostalPreview=1`):**
+   - Check `new URLSearchParams(window.location.search).get('hostalPreview') === '1'`.
+   - Listen for `window.addEventListener('message', onMessage)`.
+   - **Always verify `event.origin`** against an explicit allowlist (`https://app.hostalservice.net`, plus `http://localhost:3000` in dev only).
+   - Handle `msg.type === 'payload-live-preview'` where `Array.isArray(msg.data?.entries)`: map each row's `key` to `row.media?.filename ? `${siteOrigin}/_media/${encodeURIComponent(row.media.filename)}` : (row.media?.url || row.value || '')`.
+   - Send readiness handshake on mount: `(window.opener || window.parent)?.postMessage({ type: 'payload-live-preview', ready: true }, '*')`.
+   - Optional click-to-edit UX: mark elements with `data-copy-key="<key>"` / `data-copy-src="<key>"`; on click in preview mode, post `{ type: 'hostal-preview-select', kind: 'copy', slug, key }` to the parent and handle `{ type: 'hostal-preview-highlight', key, scroll }` to highlight/scroll to the active field.
+
+**For SSR / Static frameworks (Next.js / Astro):**
+- Fetch `/_data/copy/<slug>.json` on the server (or at build time) with a short timeout + fallback to defaults so initial HTML has the live copy for SEO and zero layout flash.
+- Keep the `?hostalPreview=1` `postMessage` listener in a small client component/script so Live Preview still updates on every keystroke.
+
+---
+
+## 4. Reconfiguring a Site for CMS Landing Pages (`/_data/<slug>.json`)
+
+When a content-only site also wants editors to create or edit block-based landing pages in Hostal:
+
+1. **Fetch page JSON:**
+   - `slug === 'home'` → `${siteOrigin}/_data/index.json`
+   - Any other slug → `${siteOrigin}/_data/${encodeURIComponent(slug)}.json`
+2. **Map `page.sections[]` to native app components:**
+   - Read `const kind = section.kind || section.blockType`.
+   - Published JSON normalizes fields into `SectionView` (`heading`, `subheading`, `body`, `imageSrc`, `imageAlt`, `primaryLabel`, `primaryHref`, `secondaryLabel`, `secondaryHref`, `cards[]`, `bullets[]`, `posts[]`).
+   - **Live Preview draft note:** Draft messages from `payload-live-preview` send raw Payload block fields (e.g. `headline` / `subheadline` on `hero`, `intro` on `cardGrid`, `ctaLabel` / `ctaHref` on `statement`). Normalize both shapes in the renderer:
+     ```ts
+     const kind = s.kind || s.blockType || 'statement'
+     const heading = s.heading || s.headline || ''
+     const sub = s.subheading || s.subheadline || s.intro || ''
+     const ctaLabel = s.primaryLabel || s.ctaLabel || ''
+     const ctaHref = s.primaryHref || s.ctaHref || ''
+     ```
+   - Supported Hostal block slugs: `hero`, `statement`, `splitMedia`, `cardGrid`, `accordion`, `metrics`, `logos`, `richTextSection`, `postFeed`, `whopPricing`, `memberResources`, `newsletter`, `inquiryForm`, `ctaBanner`.
+   - Always include a safe fallback renderer for unrecognized block kinds and wrap sections in an Error Boundary.
+3. **Wire Live Preview:** Listen for `msg.type === 'payload-live-preview'` where `typeof msg.data?.title === 'string'` and replace the page state with `msg.data`.
+
+---
+
+## 5. Security & Headers Required on the Client App
+
+1. **Allow Hostal to frame preview routes:**
+   Add CSP `frame-ancestors` on staging/preview responses (or responses served with `?hostalPreview=1`):
+   ```http
+   Content-Security-Policy: frame-ancestors 'self' https://app.hostalservice.net
+   ```
+   (Include `http://localhost:3000` only in local development.) Avoid `X-Frame-Options: DENY` / `SAMEORIGIN` on previewable routes.
+2. **Strict `postMessage` origin check:** Never accept `payload-live-preview` messages without verifying `ALLOWED_CMS_ORIGINS.has(event.origin)`.
+3. **Safe rendering:** Render CMS text as text nodes (never `innerHTML` / `dangerouslySetInnerHTML`) and reject non-`/` / non-`https://` URLs.
+
+---
+
+## 6. Deploy Hooks (for Static Sites / Cache Invalidation)
+
+If the client site builds statically (Cloudflare Pages, Vercel, Netlify, GitHub Actions) or caches Hostal JSON:
+- Configure a **Deploy Hook** on the Site in Hostal Ops Console (`/admin` → Sites → Deploy hooks).
+- Hostal sends `POST <hook-url>` with `Content-Type: application/json` after any publish that writes or removes files:
+  ```json
+  {
+    "event": "publish",
+    "siteId": 1,
+    "publicId": "...",
+    "subdomain": "...",
+    "runId": 42,
+    "publishedAt": "2026-12-15T00:00:00.000Z",
+    "written": ["_data/copy/home.json"],
+    "removed": []
+  }
+  ```
+- If a signing secret is configured, verify `X-Hostal-Signature` (`sha256=HMAC_SHA256(secret, "${timestamp}.${rawBody}")`) using `X-Hostal-Timestamp`.
+
+---
+
+## 7. Site-Scoped MCP Access (AI Agent Workflows)
+
+External AI agents can safely read and propose draft edits for a site via Hostal's MCP endpoint:
+- **Endpoint:** `POST https://app.hostalservice.net/api/mcp` (JSON-RPC 2.0)
+- **Auth:** `Authorization: Bearer hst_<token>` (generated per site in Studio → Integrations → MCP & Agent Access)
+- **Scopes:** `draft_only` (default — human approval required to publish) or `can_publish`.
+- **Available tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, `list_media`. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`.
+
+
+**SEO on a site with its own app.** Copy sets publish an `seo` object (`title`, `description`, `image`, `noIndex`) in `/_data/copy/<slug>.json` with only what an editor or agent set; empty values mean "keep the app's own tag". With `@hostal/client`: `const { copy, seo } = await fetchCopy(...)`, then `seoHeadTags({ ...yourDefaults, ...copySeoOverrides(seo) })` in the server-rendered `<head>`. Full pages publish a complete `seo` object (smart defaults filled in) that `seoHeadTags(page.seo)` renders as is.
+
+---
+
+## 8. Integration Verification Checklist
+
+Before considering a site integration complete, verify:
+- [ ] `copy-manifest.json` passes `copy-sync` with zero validation errors.
+- [ ] Every key in `copy-manifest.json` is wired to a visible element in the client app, with matching built-in default text.
+- [ ] Disabling/blocking the Hostal origin still renders the full site cleanly using built-in defaults.
+- [ ] Opening `<previewUrl><previewPath>?hostalPreview=1` inside an iframe from `app.hostalservice.net` (or `http://localhost:3000` locally) is not blocked by CSP / `X-Frame-Options`.
+- [ ] Typing in Hostal Live Preview updates text, links, and uploaded images (`/_media/...`) immediately without a reload.
+- [ ] Publishing in Hostal updates `/_data/copy/<slug>.json` (or `/_data/<slug>.json`) and the live site reflects the published values outside preview mode.
+- [ ] No CMS value is passed to `dangerouslySetInnerHTML`, and link URLs are restricted to `/` or `https://`.
+
+**Testing before Hostal has the site (Hostal admins, or anyone with access to the Hostal repo):** run the local loop in the vedi repo (`examples/custom-site/README.md`: `pnpm demo:seed`, edge on `:8080`, CMS on `:3000`) and point the client app's `HOSTAL_SITE_ORIGIN` at `http://<subdomain>.localhost:8080` and its allowed CMS origin at `http://localhost:3000`. If you cannot run it, at least prove the fallback path (Hostal unreachable renders every default) and say in the PR that Live Preview is untested.
+
+---
+
+## 9. Hand-off: What the PR Must Contain
+
+Open one PR in the client repo. Besides the repo's own PR rules, include:
+
+1. **What editors can change:** a short table per page (page, key, label, kind) or a link to `copy-manifest.json`.
+2. **What stays in code** and why (auth, prices, legal, computed text).
+3. **Recon answers** from section 1a.
+4. **Test results:** fallback with Hostal blocked, Live Preview (or "not tested, needs Hostal site"), framing headers checked.
+5. **Hostal admin hand-off** block, filled in:
+
+```md
+### Hostal admin hand-off
+- Site name: <name>   Subdomain: <subdomain> (copy is served from https://<subdomain>.hostalservice.dev)
+- Delivery: Content only
+- Preview URL: <https://staging.example.com>
+- Copy manifest URL for copy-sync: <https:// raw URL of copy-manifest.json on the merged branch or staging site>
+- Then: Hostal admin runs copy-sync with site=<subdomain>, manifest=<URL above>
+- Client env vars to set after the site exists: HOSTAL_SITE_ORIGIN=https://<subdomain>.hostalservice.dev, HOSTAL_CMS_ORIGIN=https://app.hostalservice.net
+- Editors to invite (role editor): <names/emails the person gave you, or "ask the owner">
+- Optional: deploy hook URL <url or none>; MCP access <yes/no, scope draft_only>
+```
+
+Whenever the manifest changes later (new keys, removed keys), the admin runs `copy-sync` again. It keeps every value editors already wrote and saves structural changes as a draft for someone to publish.

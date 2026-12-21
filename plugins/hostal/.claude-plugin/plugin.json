@@ -1,0 +1,7 @@
+{
+  "name": "hostal",
+  "displayName": "The Hostal Service",
+  "description": "Skills for connecting a website to The Hostal Service.",
+  "author": { "name": "Curie and Co" },
+  "homepage": "https://hostalservice.net"
+}
