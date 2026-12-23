@@ -1,4 +1,4 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit 0b30d76). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit 4911556). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
@@ -233,6 +233,118 @@ export function copySeoOverrides(seo: HostalCopySeo | null | undefined): SeoTagI
   return out
 }
 
+/** One part of a repeating card that editors can change (a manifest list entry's `fields`). */
+export type HostalListField = {
+  help?: string
+  kind?: 'image' | 'paragraph' | 'text' | 'url'
+  label: string
+  name: string
+  /** What the part says on every card; `{name}` inserts a fact from the item's data. */
+  template: string
+}
+
+/** A manifest list entry's `list`: use the same object for the manifest and `resolveList`. */
+export type HostalListConfig = {
+  /** Facts from the site's own data that editors can place in the text. */
+  data: { label: string; name: string }[]
+  fields: HostalListField[]
+  /** What one card is called in Studio, like "class". */
+  itemLabel?: string
+  /** The field that names a card in Studio (default: the first field). */
+  titleField?: string
+}
+
+/** One item of the site's own data. `id` must stay the same when the item's details change. */
+export type HostalListItem = { data: Record<string, string>; id: string }
+
+export type HostalResolvedListItem = { fields: Record<string, string>; id: string }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * The cards of a `list` entry: the site's own items with the design, order and wording
+ * editors chose. `value` is the entry's published (or draft) text. Hidden items are left
+ * out, items Hostal has never seen come last in the site's order, and with no value (or an
+ * unreadable one) every card shows the config's templates. Never throws.
+ */
+export function resolveList(
+  siteOrigin: string,
+  config: HostalListConfig,
+  value: null | string | undefined,
+  items: HostalListItem[],
+): HostalResolvedListItem[] {
+  let edits: Record<string, unknown> = {}
+  try {
+    const raw: unknown = value ? JSON.parse(value) : null
+    if (isRecord(raw)) edits = raw
+  } catch {
+    // Unreadable edits count as none.
+  }
+  const ids = (list: unknown) => (Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : [])
+  const template = isRecord(edits.template) ? edits.template : {}
+  const single = isRecord(edits.items) ? edits.items : {}
+  const hidden = new Set(ids(edits.hidden))
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const order = [...new Set([...ids(edits.order), ...items.map((item) => item.id)])]
+
+  return order.flatMap((id) => {
+    const item = byId.get(id)
+    if (!item || hidden.has(id)) return []
+    const own = Object.prototype.hasOwnProperty.call(single, id) ? single[id] : null
+    const fields: Record<string, string> = {}
+    for (const field of config.fields) {
+      const fill = (text: string) =>
+        text
+          .replace(/\{([a-z][a-z0-9_]*)\}/gi, (_all, name: string) =>
+            Object.prototype.hasOwnProperty.call(item.data, name) ? String(item.data[name] ?? '') : '',
+          )
+          .trim()
+      const link = field.kind === 'url' || field.kind === 'image'
+      const shared = template[field.name]
+      const candidates = [isRecord(own) ? own[field.name] : undefined, shared, field.template]
+      let text = ''
+      for (const candidate of candidates) {
+        if (typeof candidate !== 'string') continue
+        // Only the shared design can hide a part; an empty wording on one card means "same as the rest".
+        if (candidate.trim() === '' && candidate !== shared) continue
+        const filled = fill(candidate)
+        // An address an editor wrote must be a site path or https; the site's own data is trusted.
+        if (link && candidate !== field.template && filled && !/^(?:\/(?![/\\])|https:\/\/[^\s/])\S*$/.test(filled)) continue
+        text = link ? resolveMediaUrl(siteOrigin, filled) : filled
+        break
+      }
+      fields[field.name] = text
+    }
+    return [{ id, fields }]
+  })
+}
+
+/** The `data-copy-key` for one card, so clicking it in Studio's preview opens that card. */
+export function listItemKey(key: string, itemId: string): string {
+  return `${key}#${itemId}`
+}
+
+/**
+ * In Studio's preview, tells the editor which items a list has, so it can show and reorder
+ * them. Call it whenever the items change. Does nothing outside the preview.
+ */
+export function sendPreviewList(
+  slug: string,
+  key: string,
+  items: HostalListItem[],
+  opts: { cmsOrigins?: string[] } = {},
+): void {
+  if (typeof window === 'undefined' || !isHostalPreview()) return
+  const host = window.opener || window.parent
+  if (!host || host === window) return
+  const origins = opts.cmsOrigins?.length ? opts.cmsOrigins : ['https://app.hostalservice.net']
+  for (const origin of origins) {
+    host.postMessage({ type: 'hostal-preview-list', slug, key, items }, normalizeOrigin(origin))
+  }
+}
+
 export function isHostalPreview(search?: string): boolean {
   const q = search ?? (typeof window !== 'undefined' ? window.location.search : '')
   return new URLSearchParams(q).get('hostalPreview') === '1'
@@ -394,7 +506,8 @@ function setDomActiveKey(key: string | null, scroll: boolean): Element | null {
   let firstMatch: Element | null = null
   for (const el of document.querySelectorAll('[data-copy-key], [data-copy-src]')) {
     const elKey = el.getAttribute('data-copy-key') || el.getAttribute('data-copy-src')
-    if (key !== null && elKey === key) {
+    // A list's own key lights up all of its cards (`key#item`).
+    if (key !== null && (elKey === key || elKey?.startsWith(`${key}#`))) {
       el.setAttribute('data-hostal-active', 'true')
       if (!firstMatch) firstMatch = el
     } else {

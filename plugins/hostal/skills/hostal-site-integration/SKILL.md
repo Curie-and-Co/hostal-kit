@@ -18,7 +18,7 @@ Connecting a site has two halves. You (the agent in the client site's repository
 | Audit the site, decide what editors may change | You (confirm the list with the person) | Client repo |
 | Write `copy-manifest.json` and wire the code (fetch, defaults, Live Preview, CSP) | You | Client repo, one PR |
 | Create the site in Hostal, set **Delivery = Content only** and **Preview URL** | Hostal admin | `app.hostalservice.net/admin` → Sites |
-| Load the manifest (`copy-sync`) | Hostal admin | `copy-sync` (production runner moving to Cloudflare; see vedi `docs/cloudflare-port.md`) |
+| Load the manifest (`copy-sync`) | Hostal admin | **Load site copy** on the site in Hostal's `/admin` |
 | Invite editors, optional deploy hooks and MCP token | Hostal admin / site owner | `/admin` and Studio |
 | Check Live Preview and a real publish end to end | You and the person | Preview URL + Hostal |
 
@@ -125,11 +125,54 @@ Create `copy-manifest.json` in the client repo root (or `src/hostal/copy-manifes
 - `slug`: lowercase letters, digits, single hyphens (`/^[a-z0-9]+(?:-[a-z0-9]+)*$/`), unique per manifest.
 - `previewPath`: optional relative path starting with `/` (e.g. `/`, `/classes`), no protocol or `//`.
 - `key`: `/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i`, max 100 chars, unique per page.
-- `kind`: one of `"text"` (single line, no `\r`/`\n`, max 300 chars), `"paragraph"` (max 5000 chars), `"url"` (relative `/...` or `https://...`, max 2000 chars), `"image"` (relative `/...` or `https://...`, max 2000 chars).
+- `kind`: one of `"text"` (single line, no `\r`/`\n`, max 300 chars), `"paragraph"` (max 5000 chars), `"url"` (relative `/...` or `https://...`, max 2000 chars), `"image"` (relative `/...` or `https://...`, max 2000 chars), `"list"` (repeating cards, see below).
 - `default`: required string that passes validation for its `kind`.
 
+#### Repeating cards from the site's own data (`kind: "list"`)
+
+Use a `list` entry when the page repeats one card for each item of data the site already loads (classes, events, products, team members). Hostal never stores the items. Editors change one design for every card, and can reorder, hide or reword single cards; new items appear by themselves.
+
+```json
+{
+  "key": "classes.cards",
+  "label": "Class cards",
+  "kind": "list",
+  "list": {
+    "itemLabel": "class",
+    "data": [
+      { "name": "name", "label": "Class name" },
+      { "name": "price", "label": "Price" },
+      { "name": "image", "label": "Photo" }
+    ],
+    "fields": [
+      { "name": "title", "label": "Title", "kind": "text", "template": "{name}" },
+      { "name": "image", "label": "Photo", "kind": "image", "template": "{image}" }
+    ]
+  }
+}
+```
+
+- `data`: the facts editors can place in the text, as `{name}`. Every `{…}` in a template must be listed here.
+- `fields`: the parts of the card editors can change. `kind` is `text`, `paragraph`, `url` or `image`; `template` is what the part says with no edits. `titleField` (default: the first field) names a card in Studio.
+- `default` can be left out. Facts that must stay right (price, stock, access, the buy link) belong in `data`, not `fields`, and the component keeps reading them from the item itself.
+
+In the component, keep one config object for the manifest and the code:
+
+```ts
+import { listItemKey, resolveList, sendPreviewList } from './hostal-client'
+
+const items = classes.map((c) => ({ id: c.slug, data: { name: c.name, price: c.price, image: c.image } }))
+const cards = resolveList(siteOrigin, CLASS_CARDS, copy['classes.cards'], items) // [{ id, fields }]
+// Match each card back to its class by id. An empty field means "hide this part".
+// Whenever `items` change: tells Studio which cards exist (does nothing outside its preview).
+sendPreviewList('home', 'classes.cards', items)
+// On each card, in the preview: data-copy-key={listItemKey('classes.cards', id)}
+```
+
+`id` must be stable (a slug or database id, never the position). `resolveList` never throws: with nothing published, or edits it can't read, it returns the site's own cards.
+
 ### Step 2: Sync the manifest into Hostal (Hostal admins only)
-This needs the Hostal database, so a Hostal platform admin runs it, not the client-repo agent. In production it is being moved to Cloudflare with the rest of Hostal (see vedi `docs/cloudflare-port.md`); it takes the site's short name and the manifest URL. Your job is to make the manifest reachable at a stable `https://` URL and put that URL in the hand-off block (section 9). A raw GitHub URL of a private repo will not work (it needs a token), so for private repos serve the file from the staging site, for example by putting it in the public/static folder so it is at `https://staging.example.com/copy-manifest.json`. Locally, from the vedi repo, `copy-sync` (creates new sets published with defaults; drafts structural changes on existing sets while preserving every value editors already wrote):
+This needs the Hostal database, so a Hostal platform admin runs it, not the client-repo agent. They open the site in `https://app.hostalservice.net/admin` and paste the manifest URL (or the manifest JSON) under **Load site copy**. Your job is to make the manifest reachable at a stable `https://` URL and put that URL in the hand-off block (section 9). A raw GitHub URL of a private repo will not work (it needs a token), so for private repos put the JSON itself in the hand-off, or serve the file from the staging site, for example by putting it in the public/static folder so it is at `https://staging.example.com/copy-manifest.json`. Locally, from the vedi repo, `copy-sync` (creates new sets published with defaults; drafts structural changes on existing sets while preserving every value editors already wrote):
 
 ```sh
 HOSTAL_COPY_SITE=<subdomain-or-publicId> \
@@ -277,7 +320,7 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 - Delivery: Content only
 - Preview URL: <https://staging.example.com>
 - Copy manifest URL for copy-sync: <https:// raw URL of copy-manifest.json on the merged branch or staging site>
-- Then: Hostal admin runs copy-sync with site=<subdomain>, manifest=<URL above>
+- Then: Hostal admin opens the site in /admin and pastes the URL above under Load site copy
 - Client env vars to set after the site exists: HOSTAL_SITE_ORIGIN=https://<subdomain>.hostalservice.dev, HOSTAL_CMS_ORIGIN=https://app.hostalservice.net
 - Editors to invite (role editor): <names/emails the person gave you, or "ask the owner">
 - Optional: deploy hook URL <url or none>; MCP access <yes/no, scope draft_only>
