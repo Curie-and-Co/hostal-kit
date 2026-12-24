@@ -1,4 +1,4 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit f32fd36). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit 8998df8). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
@@ -131,7 +131,8 @@ export async function fetchCopy<T extends Record<string, string>>(
     }
     const merged: Record<string, string> = { ...defaults }
     for (const [k, v] of Object.entries(payload.copy)) {
-      if (typeof v === 'string') merged[k] = resolveMediaUrl(origin, v)
+      // A field an editor emptied shows the site's built-in text again, never a hole in the page.
+      if (typeof v === 'string' && v.trim() !== '') merged[k] = resolveMediaUrl(origin, v)
     }
     const seo = payload.seo && typeof payload.seo === 'object' ? payload.seo : null
     return {
@@ -236,20 +237,32 @@ export function copySeoOverrides(seo: HostalCopySeo | null | undefined): SeoTagI
 /** One part of a repeating card that editors can change (a manifest list entry's `fields`). */
 export type HostalListField = {
   help?: string
-  kind?: 'image' | 'paragraph' | 'text' | 'url'
+  kind?: 'choice' | 'color' | 'image' | 'paragraph' | 'text' | 'toggle' | 'url'
   label: string
+  /** Longest text the design has room for (text and paragraph). */
+  maxLength?: number
   name: string
+  /** What a choice offers. */
+  options?: { label: string; value: string }[]
+  /** Brand colors offered next to the color picker. */
+  swatches?: string[]
   /** What the part says on every card; `{name}` inserts a fact from the item's data. */
   template: string
 }
 
 /** A manifest list entry's `list`: use the same object for the manifest and `resolveList`. */
 export type HostalListConfig = {
+  /** Editors can add items of their own (default: no). */
+  canAdd?: boolean
+  /** false: editors change wording only, not the order or which items show. */
+  canArrange?: boolean
   /** Facts from the site's own data that editors can place in the text. */
   data: { label: string; name: string }[]
   fields: HostalListField[]
   /** What one card is called in Studio, like "class". */
   itemLabel?: string
+  /** The most items editors can bring the list to by adding. */
+  maxItems?: number
   /** The field that names a card in Studio (default: the first field). */
   titleField?: string
 }
@@ -257,17 +270,23 @@ export type HostalListConfig = {
 /** One item of the site's own data. `id` must stay the same when the item's details change. */
 export type HostalListItem = { data: Record<string, string>; id: string }
 
-export type HostalResolvedListItem = { fields: Record<string, string>; id: string }
+export type HostalResolvedListItem = {
+  /** true for an item an editor added in Hostal: the site's own data has no record of it. */
+  added?: true
+  fields: Record<string, string>
+  id: string
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 /**
- * The cards of a `list` entry: the site's own items with the design, order and wording
- * editors chose. `value` is the entry's published (or draft) text. Hidden items are left
- * out, items Hostal has never seen come last in the site's order, and with no value (or an
- * unreadable one) every card shows the config's templates. Never throws.
+ * The cards of a `list` entry: the site's own items with the order and wording editors
+ * chose, plus the items they added when the config has `canAdd`. `value` is the entry's
+ * published (or draft) text. Hidden items are left out, items Hostal has never seen come
+ * last in the site's order, and with no value (or an unreadable one) every card shows the
+ * config's templates. Never throws.
  */
 export function resolveList(
   siteOrigin: string,
@@ -285,20 +304,26 @@ export function resolveList(
   const ids = (list: unknown) => (Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : [])
   const template = isRecord(edits.template) ? edits.template : {}
   const single = isRecord(edits.items) ? edits.items : {}
-  const hidden = new Set(ids(edits.hidden))
+  const arranged = config.canArrange !== false
+  const hidden = new Set(arranged ? ids(edits.hidden) : [])
   const byId = new Map(items.map((item) => [item.id, item]))
-  const order = [...new Set([...ids(edits.order), ...items.map((item) => item.id)])]
+  const added = new Map<string, Record<string, unknown>>()
+  for (const item of config.canAdd && Array.isArray(edits.added) ? edits.added : []) {
+    if (isRecord(item) && typeof item.id === 'string' && isRecord(item.fields) && !byId.has(item.id)) added.set(item.id, item.fields)
+  }
+  const order = [...new Set([...(arranged ? ids(edits.order) : []), ...byId.keys(), ...added.keys()])]
 
   return order.flatMap((id) => {
     const item = byId.get(id)
-    if (!item || hidden.has(id)) return []
-    const own = Object.prototype.hasOwnProperty.call(single, id) ? single[id] : null
+    const addedFields = item ? undefined : added.get(id)
+    if ((!item && !addedFields) || hidden.has(id)) return []
+    const own = addedFields ?? (Object.prototype.hasOwnProperty.call(single, id) ? single[id] : null)
     const fields: Record<string, string> = {}
     for (const field of config.fields) {
       const fill = (text: string) =>
         text
           .replace(/\{([a-z][a-z0-9_]*)\}/gi, (_all, name: string) =>
-            Object.prototype.hasOwnProperty.call(item.data, name) ? String(item.data[name] ?? '') : '',
+            item && Object.prototype.hasOwnProperty.call(item.data, name) ? String(item.data[name] ?? '') : '',
           )
           .trim()
       const link = field.kind === 'url' || field.kind === 'image'
@@ -309,16 +334,29 @@ export function resolveList(
         if (typeof candidate !== 'string') continue
         // Only the shared design can hide a part; an empty wording on one card means "same as the rest".
         if (candidate.trim() === '' && candidate !== shared) continue
-        const filled = fill(candidate)
-        // An address an editor wrote must be a site path or https; the site's own data is trusted.
-        if (link && candidate !== field.template && filled && !/^(?:\/(?![/\\])|https:\/\/[^\s/])\S*$/.test(filled)) continue
+        // An added item says exactly what was typed, and has no site data for shared wording to use.
+        const written = addedFields && candidate === addedFields[field.name]
+        if (addedFields && !written && /\{[a-z][a-z0-9_]*\}/i.test(candidate)) break
+        const filled = written ? candidate.trim() : fill(candidate)
+        // What an editor wrote must suit the field; the site's own data is trusted.
+        if ((written || candidate !== field.template) && filled && !suitsField(field, filled)) continue
         text = link ? resolveMediaUrl(siteOrigin, filled) : filled
         break
       }
       fields[field.name] = text
     }
-    return [{ id, fields }]
+    // One an editor added but hasn't filled in yet.
+    if (addedFields && !Object.values(addedFields).some((text) => typeof text === 'string' && text.trim())) return []
+    return [{ id, fields, ...(addedFields ? { added: true as const } : {}) }]
   })
+}
+
+function suitsField(field: HostalListField, text: string): boolean {
+  if (field.kind === 'url' || field.kind === 'image') return /^(?:\/(?![/\\])|https:\/\/[^\s/])\S*$/.test(text)
+  if (field.kind === 'color') return /^#[0-9a-f]{6}$/i.test(text)
+  if (field.kind === 'toggle') return text === 'true' || text === 'false'
+  if (field.kind === 'choice') return !field.options || field.options.some((option) => option.value === text)
+  return true
 }
 
 /** The `data-copy-key` for one card, so clicking it in Studio's preview opens that card. */
@@ -350,9 +388,12 @@ export function isHostalPreview(search?: string): boolean {
   return new URLSearchParams(q).get('hostalPreview') === '1'
 }
 
+/** What elements said before any copy was applied, for a field an editor leaves blank. */
+const builtInText = new WeakMap<Element, string>()
+
 /**
  * Applies a copy key-value map to DOM elements annotated with:
- *   - `data-copy-key`: sets `textContent`
+ *   - `data-copy-key`: sets `textContent` (a blank value shows the built-in text again)
  *   - `data-copy-href`: sets `href` (only safe `/` or `https://` URLs)
  *   - `data-copy-src`: sets `src` (resolves `/_media/*` against `siteOrigin`)
  */
@@ -364,7 +405,9 @@ export function applyCopyToDom(
   for (const el of root.querySelectorAll('[data-copy-key]')) {
     const key = el.getAttribute('data-copy-key')
     if (key && Object.prototype.hasOwnProperty.call(copyMap, key)) {
-      el.textContent = String(copyMap[key] ?? '')
+      if (!builtInText.has(el)) builtInText.set(el, el.textContent ?? '')
+      const text = String(copyMap[key] ?? '')
+      el.textContent = text.trim() ? text : builtInText.get(el)!
     }
   }
   for (const el of root.querySelectorAll('[data-copy-href]')) {
@@ -412,6 +455,8 @@ export function notifyPreviewSelect(payload: Omit<HostalPreviewSelectMessage, 't
 export type LivePreviewOptions = {
   /** Allowed CMS origins (default: ['https://app.hostalservice.net']). */
   cmsOrigins?: string[]
+  /** The site's built-in copy, as given to `fetchCopy`: shown in the preview for a field left blank. */
+  defaults?: Record<string, string>
   /** Called whenever a CopySet draft updates in Payload Live Preview. */
   onCopy?: (copyMap: Record<string, string>) => void
   /** Called whenever a Page (landing page) draft updates in Payload Live Preview. */
@@ -563,7 +608,8 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
           const mediaUrl = row.media?.filename
             ? `/_media/${encodeURIComponent(row.media.filename)}`
             : row.media?.url
-          map[row.key] = resolveMediaUrl(opts.siteOrigin, mediaUrl || row.value || '')
+          const value = mediaUrl || row.value || ''
+          map[row.key] = resolveMediaUrl(opts.siteOrigin, value.trim() ? value : (opts.defaults?.[row.key] ?? ''))
         }
       }
       opts.onCopy(map)

@@ -1,6 +1,6 @@
 ---
 name: hostal-site-integration
-description: Reconfigure or build a website to integrate with The Hostal Service (Hostal CMS + Cloudflare edge). Use when onboarding an existing site (React, Next.js, Astro, Vite, static HTML, Cloudflare Workers) to Hostal's Content-only mode, wiring Site copy (`copy-sets`), making repeating cards filled from the site's own data editable, adding CMS-managed landing pages (`/_data/<slug>.json`), enabling Live Preview (`?hostalPreview=1`), configuring deploy hooks, hybrid `fallbackOrigin`, or site-scoped MCP access.
+description: Reconfigure or build a website to integrate with The Hostal Service (Hostal CMS + Cloudflare edge). Use when onboarding an existing site (React, Next.js, Astro, Vite, static HTML, Cloudflare Workers) to Hostal's Content-only mode, wiring Site copy (`copy-sets`), making colors, choices and repeating items (from the site's own data or added by editors) editable, adding CMS-managed landing pages (`/_data/<slug>.json`), enabling Live Preview (`?hostalPreview=1`), configuring deploy hooks, hybrid `fallbackOrigin`, or site-scoped MCP access.
 ---
 
 # Hostal Site Integration Skill
@@ -95,6 +95,8 @@ Create `copy-manifest.json` in the client repo root (or `src/hostal/copy-manifes
           "key": "hero.title",
           "label": "Hero heading",
           "kind": "text",
+          "section": "Hero",
+          "maxLength": 60,
           "default": "Evidence-informed metabolic health",
           "help": "Main headline at the top of the home page."
         },
@@ -115,6 +117,32 @@ Create `copy-manifest.json` in the client repo root (or `src/hostal/copy-manifes
           "label": "Hero photo",
           "kind": "image",
           "default": "/images/hero.jpg"
+        },
+        {
+          "key": "banner.show",
+          "label": "Show the banner",
+          "kind": "toggle",
+          "section": "Banner",
+          "default": "false"
+        },
+        {
+          "key": "banner.color",
+          "label": "Banner color",
+          "kind": "color",
+          "section": "Banner",
+          "swatches": ["#0B5CAD", "#157347"],
+          "default": "#0B5CAD"
+        },
+        {
+          "key": "banner.icon",
+          "label": "Banner icon",
+          "kind": "choice",
+          "section": "Banner",
+          "options": [
+            { "value": "none", "label": "No icon" },
+            { "value": "star", "label": "Star" }
+          ],
+          "default": "none"
         }
       ]
     }
@@ -126,12 +154,35 @@ Create `copy-manifest.json` in the client repo root (or `src/hostal/copy-manifes
 - `slug`: lowercase letters, digits, single hyphens (`/^[a-z0-9]+(?:-[a-z0-9]+)*$/`), unique per manifest.
 - `previewPath`: optional relative path starting with `/` (e.g. `/`, `/classes`), no protocol or `//`.
 - `key`: `/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i`, max 100 chars, unique per page.
-- `kind`: one of `"text"` (single line, no `\r`/`\n`, max 300 chars), `"paragraph"` (max 5000 chars), `"url"` (relative `/...` or `https://...`, max 2000 chars), `"image"` (relative `/...` or `https://...`, max 2000 chars), `"list"` (repeating cards, see below).
+- `kind`: one of `"text"` (single line, no `\r`/`\n`, max 300 chars), `"paragraph"` (max 5000 chars), `"url"` (relative `/...` or `https://...`, max 2000 chars), `"image"` (relative `/...` or `https://...`, max 2000 chars), `"color"` (`#RRGGBB`), `"choice"` (one of its `options`), `"toggle"` (`"true"` or `"false"`), `"list"` (repeating items, see below).
+- `section`: optional heading the line sits under in Studio, max 80 chars. Without it, lines group by the part of the key before the first dot.
+- `maxLength`: optional, `text` and `paragraph` only, up to the kind's own limit.
+- `options`: required for `choice`: 2 to 50 of `{ "value", "label" }`.
+- `swatches`: optional for `color`: up to 24 `#RRGGBB` colors.
 - `default`: required string that passes validation for its `kind` (optional for `list`).
+- A setting Hostal doesn't know is an error, so a typo such as `maxlength` can't pass unnoticed.
 
-#### Repeating cards from the site's own data (`kind: "list"`)
+**Check the manifest before you hand it over.** No account is needed and nothing is stored. The answer is `{"ok":true,...}` with what Hostal read, or `{"ok":false,"problems":[...]}` with every mistake:
 
-Use a `list` entry when the page repeats one card for each item of data the site already loads (classes, events, products, team members). Hostal never stores the items. Editors change one design for every card, and can reorder, hide or reword single cards; new items appear by themselves.
+```sh
+curl -sS -X POST https://app.hostalservice.net/api/copy-manifest/check \
+  -H 'content-type: application/json' --data-binary @copy-manifest.json
+```
+
+#### Editors change content, not design
+
+Hostal is a content editor for a site someone designed. Editors can't change sizes, fonts, spacing or layout, and nothing they type can. Give them a design value only where it is part of the content (an event's color, a badge), and then as narrowly as fits:
+
+- `color` for a free choice with a real color picker. `swatches` puts the brand's colors next to it. The value is `#RRGGBB`. Check that the text on it stays readable, or work out the text color in code.
+- `choice` for a fixed set the code knows (an icon, a tone, a layout variant). The component maps each `value` to its own classes. Prefer this over `color` when only brand colors are right.
+- `toggle` to show or hide something. The value is the text `"true"` or `"false"`: compare with `=== 'true'`.
+- `maxLength` on `text` and `paragraph` for the space the design has. Editors see a counter and can't save past it.
+
+A blank value always means "the site's built-in one", never an empty space. To let editors take something away, add a `toggle`.
+
+#### Repeating items (`kind: "list"`)
+
+Use a `list` entry when the page repeats one card for each item: classes, events, products, team members, testimonials, FAQs. The items can come from data the site already loads, from editors, or both. The site's own items are never stored in Hostal: new ones appear by themselves. Editors change the wording all cards share, and can reorder, hide or reword single cards.
 
 ```json
 {
@@ -154,7 +205,9 @@ Use a `list` entry when the page repeats one card for each item of data the site
 ```
 
 - `data`: the facts editors can place in the text, as `{name}`. Every `{…}` in a template must be listed here.
-- `fields`: the parts of the card editors can change. `kind` is `text`, `paragraph`, `url` or `image`; `template` is what the part says with no edits. `titleField` (default: the first field) names a card in Studio.
+- `fields`: the parts of the card editors can change. `kind` is any kind above except `list`, with the same settings (`maxLength`, `options`, `swatches`); `template` is what the part says with no edits. `titleField` (default: the first field) names a card in Studio.
+- `canAdd: true` lets editors add items of their own, fill in every field, and remove them again. `maxItems` is how many the design has room for. Leave `canAdd` out when each card needs data only the site has, such as a buy link.
+- `canArrange: false` makes the list wording-only: no reordering or hiding.
 - `default` can be left out. Facts that must stay right (price, stock, access, the buy link) belong in `data`, not `fields`, and the component keeps reading them from the item itself.
 
 In the component, keep one config object for the manifest and the code:
@@ -170,6 +223,29 @@ sendPreviewList('home', 'classes.cards', items)
 // On each card, in the preview: data-copy-key={listItemKey('classes.cards', id)}
 ```
 
+With `canAdd`, some cards come back with `added: true` and an id that starts with `own-`: the site has no record for those, so draw them from `fields` alone. For a list that lives only in Hostal, such as testimonials, use `"data": []`, pass the built-in ones as `items` (or `[]`), and still call `sendPreviewList`:
+
+```json
+{
+  "key": "home.testimonials",
+  "label": "Testimonials",
+  "kind": "list",
+  "list": {
+    "itemLabel": "testimonial",
+    "canAdd": true,
+    "maxItems": 6,
+    "data": [],
+    "fields": [
+      { "name": "name", "label": "Name", "kind": "text", "maxLength": 40, "template": "" },
+      { "name": "quote", "label": "Quote", "kind": "paragraph", "maxLength": 280, "template": "" },
+      { "name": "color", "label": "Card color", "kind": "color", "template": "#E6EFFA" }
+    ]
+  }
+}
+```
+
+Give built-in items their own words through `data` (`"template": "{quote}"` with a `quote` fact), so each one keeps its text.
+
 `id` must be stable (a slug or database id, never the position). `resolveList` never throws: with nothing published, or edits it can't read, it returns the site's own cards. The two calls that talk to Studio, `sendPreviewList` and `connectLivePreview`, take the same `cmsOrigins`.
 
 #### What gets published for a `list`
@@ -181,13 +257,15 @@ The entry's published value is JSON text (empty until an editor changes somethin
   "template": { "title": "Class: {name}", "image": "" },
   "order": ["fat-loss", "strength"],
   "hidden": ["retired-class"],
-  "items": { "strength": { "title": "Strength for beginners" } }
+  "items": { "strength": { "title": "Strength for beginners" } },
+  "added": [{ "id": "own-3f9a1c", "fields": { "title": "Pop-up class" } }]
 }
 ```
 
-- `template`: the shared design, by field. A field left out keeps the manifest's template; an empty text hides that part on every card.
+- `template`: the shared wording, by field. A field left out keeps the manifest's template; an empty text hides that part on every card.
 - `order` and `hidden`: item ids. Items not listed follow in the site's own order.
 - `items`: what single cards say instead, by item id. An empty text here means "same as the other cards".
+- `added`: items editors made, only with `canAdd`. The id is `own-` and 4 to 40 lowercase letters and digits. The words are used as typed: `{name}` is not filled in. One with nothing filled in is left out.
 
 Plain HTML sites using `hostal-copy.js` can't use `list` entries: that script only fills single keys. Use the TypeScript client.
 
@@ -216,19 +294,19 @@ mkdir -p src/hostal
 curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/client/hostal-client.ts > src/hostal/client.ts
 ```
 
-It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `resolveMediaUrl`, `resolveList` / `listItemKey` / `sendPreviewList` (repeating cards), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, onCopy, onPage, onHighlight })`, which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
+It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `resolveMediaUrl`, `resolveList` / `listItemKey` / `sendPreviewList` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
 
 If you cannot download it, implement the same behavior from the rules below.
 
 **Runtime behavior to implement (or check the SDK does):**
-1. **Fetch published copy:** `GET ${siteOrigin}/_data/copy/${encodeURIComponent(slug)}.json` with `Accept: application/json`. Merge `payload.copy` over the page's built-in defaults (only overriding non-empty strings).
+1. **Fetch published copy:** `GET ${siteOrigin}/_data/copy/${encodeURIComponent(slug)}.json` with `Accept: application/json`. Merge `payload.copy` over the page's built-in defaults (only overriding non-empty strings: a blank value keeps the built-in one).
 2. **Resolve edge media paths:** If an `image` value starts with `/_media/`, prefix it with `${siteOrigin}` so `<img src>` loads from Hostal's edge.
 3. **Validate URLs before rendering:** For `url` entries, only apply values starting with `/` (not `//`) or `https://`. Never allow `javascript:` URLs. Never inject copy via `dangerouslySetInnerHTML`.
 4. **Live Preview (`?hostalPreview=1`):**
    - Check `new URLSearchParams(window.location.search).get('hostalPreview') === '1'`.
    - Listen for `window.addEventListener('message', onMessage)`.
    - **Always verify `event.origin`** against an explicit allowlist (`https://app.hostalservice.net`, plus your local Studio's address, such as `http://localhost:8787`, in dev only).
-   - Handle `msg.type === 'payload-live-preview'` where `Array.isArray(msg.data?.entries)`: map each row's `key` to `row.media?.filename ? `${siteOrigin}/_media/${encodeURIComponent(row.media.filename)}` : (row.media?.url || row.value || '')`.
+   - Handle `msg.type === 'payload-live-preview'` where `Array.isArray(msg.data?.entries)`: map each row's `key` to `row.media?.filename ? `${siteOrigin}/_media/${encodeURIComponent(row.media.filename)}` : (row.media?.url || row.value || '')`, and use the built-in text when that is blank.
    - Send readiness handshake on mount: `(window.opener || window.parent)?.postMessage({ type: 'payload-live-preview', ready: true }, '*')`.
    - Optional click-to-edit UX: mark elements with `data-copy-key="<key>"` / `data-copy-src="<key>"`; on click in preview mode, post `{ type: 'hostal-preview-select', kind: 'copy', slug, key }` to the parent and handle `{ type: 'hostal-preview-highlight', key, scroll }` to highlight/scroll to the active field.
 
@@ -302,7 +380,7 @@ External AI agents can safely read and propose draft edits for a site via Hostal
 - **Endpoint:** `POST https://app.hostalservice.net/api/mcp` (JSON-RPC 2.0)
 - **Auth:** `Authorization: Bearer hst_<token>` (generated per site in Studio → Integrations → MCP & Agent Access)
 - **Scopes:** `draft_only` (default — human approval required to publish) or `can_publish`.
-- **Available tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, `list_media`. In a copy set, a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`.
+- **Available tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, `list_media`. In a copy set, a `color` is `#RRGGBB`, a `choice` one of its options' values, a `toggle` `true` or `false`, and a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`.
 
 
 **SEO on a site with its own app.** Copy sets publish an `seo` object (`title`, `description`, `image`, `noIndex`) in `/_data/copy/<slug>.json` with only what an editor or agent set; empty values mean "keep the app's own tag". With `@hostal/client`: `const { copy, seo } = await fetchCopy(...)`, then `seoHeadTags({ ...yourDefaults, ...copySeoOverrides(seo) })` in the server-rendered `<head>`. Full pages publish a complete `seo` object (smart defaults filled in) that `seoHeadTags(page.seo)` renders as is.
@@ -312,13 +390,15 @@ External AI agents can safely read and propose draft edits for a site via Hostal
 ## 8. Integration Verification Checklist
 
 Before considering a site integration complete, verify:
-- [ ] `copy-manifest.json` passes `copy-sync` with zero validation errors.
+- [ ] `copy-manifest.json` passes the manifest check (section 3) with zero problems.
 - [ ] Every key in `copy-manifest.json` is wired to a visible element in the client app, with matching built-in default text.
 - [ ] Disabling/blocking the Hostal origin still renders the full site cleanly using built-in defaults.
 - [ ] Opening `<previewUrl><previewPath>?hostalPreview=1` inside an iframe from `app.hostalservice.net` (or your local Studio) is not blocked by CSP / `X-Frame-Options`.
 - [ ] Typing in Hostal Live Preview updates text, links, and uploaded images (`/_media/...`) immediately without a reload.
 - [ ] Publishing in Hostal updates `/_data/copy/<slug>.json` (or `/_data/<slug>.json`) and the live site reflects the published values outside preview mode.
-- [ ] Each `list` entry: Studio shows every card, rewording the shared design changes them all, reordering and hiding one card works, and prices and buy links still come from the site's own data.
+- [ ] Each `list` entry: Studio shows every card, changing the shared wording changes them all, reordering and hiding one card works (unless `canArrange` is false), adding and removing one works (with `canAdd`), and prices and buy links still come from the site's own data.
+- [ ] Each `color`, `choice` and `toggle` changes what it says it does, and text stays readable on any color an editor can pick.
+- [ ] Each `maxLength` is the longest text that still looks right on a phone.
 - [ ] No CMS value is passed to `dangerouslySetInnerHTML`, and link URLs are restricted to `/` or `https://`.
 
 **Testing before Hostal has the site (Hostal admins, or anyone with access to the Hostal repo):** run Studio from the Hostal repo on `http://localhost:8787` (its `README.md`, "Getting started"), set the site's Preview URL to the client app's local address, and allow `http://localhost:8787` as a CMS origin and in `frame-ancestors`, in local development only. If you cannot run it, at least prove the fallback path (Hostal unreachable renders every default) and say in the PR that Live Preview is untested.
