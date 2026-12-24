@@ -154,9 +154,9 @@ Create `copy-manifest.json` in the client repo root (or `src/hostal/copy-manifes
 - `slug`: lowercase letters, digits, single hyphens (`/^[a-z0-9]+(?:-[a-z0-9]+)*$/`), unique per manifest.
 - `previewPath`: optional relative path starting with `/` (e.g. `/`, `/classes`), no protocol or `//`.
 - `key`: `/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i`, max 100 chars, unique per page.
-- `kind`: one of `"text"` (single line, no `\r`/`\n`, max 300 chars), `"paragraph"` (max 5000 chars), `"url"` (relative `/...` or `https://...`, max 2000 chars), `"image"` (relative `/...` or `https://...`, max 2000 chars), `"color"` (`#RRGGBB`), `"choice"` (one of its `options`), `"toggle"` (`"true"` or `"false"`), `"list"` (repeating items, see below).
+- `kind`: one of `"text"` (single line, no `\r`/`\n`, max 300 chars), `"paragraph"` (max 5000 chars), `"richtext"` (bold, italic, links and lists, max 5000 characters of words, see below), `"url"` (relative `/...` or `https://...`, max 2000 chars), `"image"` (relative `/...` or `https://...`, max 2000 chars), `"color"` (`#RRGGBB`), `"choice"` (one of its `options`), `"toggle"` (`"true"` or `"false"`), `"list"` (repeating items, see below).
 - `section`: optional heading the line sits under in Studio, max 80 chars. Without it, lines group by the part of the key before the first dot.
-- `maxLength`: optional, `text` and `paragraph` only, up to the kind's own limit.
+- `maxLength`: optional, `text`, `paragraph` and `richtext` only, up to the kind's own limit.
 - `options`: required for `choice`: 2 to 50 of `{ "value", "label" }`.
 - `swatches`: optional for `color`: up to 24 `#RRGGBB` colors.
 - `default`: required string that passes validation for its `kind` (optional for `list`).
@@ -176,9 +176,52 @@ Hostal is a content editor for a site someone designed. Editors can't change siz
 - `color` for a free choice with a real color picker. `swatches` puts the brand's colors next to it. The value is `#RRGGBB`. Check that the text on it stays readable, or work out the text color in code.
 - `choice` for a fixed set the code knows (an icon, a tone, a layout variant). The component maps each `value` to its own classes. Prefer this over `color` when only brand colors are right.
 - `toggle` to show or hide something. The value is the text `"true"` or `"false"`: compare with `=== 'true'`.
-- `maxLength` on `text` and `paragraph` for the space the design has. Editors see a counter and can't save past it.
+- `maxLength` on `text`, `paragraph` and `richtext` for the space the design has. Editors see a counter and can't save past it.
 
 A blank value always means "the site's built-in one", never an empty space. To let editors take something away, add a `toggle`.
+
+#### Formatted text (`kind: "richtext"`)
+
+For body text that needs bold or italic words, links in a sentence, or bulleted and numbered lists. Editors get those buttons and nothing else: no headings, sizes, colors or images. How it looks is your CSS. Use `text` or `paragraph` where the design has no lists or links.
+
+```json
+{
+  "key": "about.story",
+  "label": "Our story",
+  "kind": "richtext",
+  "maxLength": 1200,
+  "default": "<p>We started in <strong>2014</strong>. <a href=\"/classes\">See our classes</a>.</p>"
+}
+```
+
+The value is HTML in one strict form: `<p>`, `<ul>`, `<ol>` and `<li>` hold the words, with `<strong>`, `<em>`, `<br>` and `<a href="…">` inside them. No other tags or attributes, no lists inside lists, and `&`, `<` and `>` in the words are written `&amp;`, `&lt;` and `&gt;`. A link is a path (`/classes`), `https://`, `mailto:` or `tel:`. `maxLength` counts the words, not the tags. When a field that was `text` or `paragraph` becomes `richtext`, the words editors wrote are kept and put in paragraphs.
+
+Draw it with the client, never by putting the raw value in the page:
+
+```tsx
+import { parseRichText, richTextHtml, type HostalRichRun } from './hostal-client'
+
+// With your own components:
+const Runs = ({ runs }: { runs: HostalRichRun[] }) =>
+  runs.map((run, i) => {
+    let words: React.ReactNode = run.text.split('\n').flatMap((line, n) => (n ? [<br key={n} />, line] : [line]))
+    if (run.italic) words = <em>{words}</em>
+    if (run.bold) words = <strong>{words}</strong>
+    return run.href ? <a href={run.href} key={i}>{words}</a> : <React.Fragment key={i}>{words}</React.Fragment>
+  })
+
+export const RichText = ({ value }: { value: string }) =>
+  parseRichText(value).map((block, i) => {
+    if (block.type === 'paragraph') return <p key={i}><Runs runs={block.runs} /></p>
+    const List = block.type === 'bullets' ? 'ul' : 'ol'
+    return <List key={i}>{block.items.map((runs, n) => <li key={n}><Runs runs={runs} /></li>)}</List>
+  })
+
+// Or as a string (Astro set:html, server templates). It rebuilds the HTML from the allowed tags only:
+const html = richTextHtml(copy['about.story'])
+```
+
+Put it in a `<div>`, not a `<p>`: it brings its own paragraphs. In plain HTML, add `data-copy-rich` next to `data-copy-key` on that `<div>`.
 
 #### Repeating items (`kind: "list"`)
 
@@ -294,14 +337,14 @@ mkdir -p src/hostal
 curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/client/hostal-client.ts > src/hostal/client.ts
 ```
 
-It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `resolveMediaUrl`, `resolveList` / `listItemKey` / `sendPreviewList` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
+It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `resolveMediaUrl`, `parseRichText` / `richTextHtml` (formatted text), `resolveList` / `listItemKey` / `sendPreviewList` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`, plus `data-copy-rich` for formatted text), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
 
 If you cannot download it, implement the same behavior from the rules below.
 
 **Runtime behavior to implement (or check the SDK does):**
 1. **Fetch published copy:** `GET ${siteOrigin}/_data/copy/${encodeURIComponent(slug)}.json` with `Accept: application/json`. Merge `payload.copy` over the page's built-in defaults (only overriding non-empty strings: a blank value keeps the built-in one).
 2. **Resolve edge media paths:** If an `image` value starts with `/_media/`, prefix it with `${siteOrigin}` so `<img src>` loads from Hostal's edge.
-3. **Validate URLs before rendering:** For `url` entries, only apply values starting with `/` (not `//`) or `https://`. Never allow `javascript:` URLs. Never inject copy via `dangerouslySetInnerHTML`.
+3. **Validate URLs before rendering:** For `url` entries, only apply values starting with `/` (not `//`) or `https://`. Never allow `javascript:` URLs. Never inject copy via `dangerouslySetInnerHTML`; for `richtext`, draw `parseRichText` with your own elements, or use the string `richTextHtml` returns.
 4. **Live Preview (`?hostalPreview=1`):**
    - Check `new URLSearchParams(window.location.search).get('hostalPreview') === '1'`.
    - Listen for `window.addEventListener('message', onMessage)`.

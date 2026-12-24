@@ -1,4 +1,4 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit 8998df8). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit 07233a0). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
@@ -188,6 +188,139 @@ function escapeText(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+/** Words of a formatted field that look the same from start to end. A line break is "\n" in `text`. */
+export type HostalRichRun = { bold?: true; href?: string; italic?: true; text: string }
+
+/** One paragraph or list of a formatted field. */
+export type HostalRichBlock =
+  | { items: HostalRichRun[][]; type: 'bullets' | 'numbers' }
+  | { runs: HostalRichRun[]; type: 'paragraph' }
+
+const RICH_LINK = /^(?:\/(?![/\\])|https:\/\/[^\s/]|mailto:[^\s@]+@|tel:\+?\d)\S*$/i
+const RICH_TAG = /<(\/?)(p|ul|ol|li|strong|em|a|br)( href="([^"<>]*)")?>|([^<>]+)/y
+const RICH_ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" }
+
+/** null when a bare "&" (or an entity Hostal doesn't write) is in the text. */
+function decodeRich(text: string): null | string {
+  if (/&(?!(?:amp|lt|gt|quot|#39);)/.test(text)) return null
+  return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => RICH_ENTITIES[entity]!)
+}
+
+/** The blocks of a formatted value, or null when it isn't in the form Hostal publishes. */
+function readRichText(value: string): null | HostalRichBlock[] {
+  const blocks: HostalRichBlock[] = []
+  let block: null | HostalRichBlock = null
+  let runs: null | HostalRichRun[] = null
+  const open: string[] = []
+  let href: string | undefined
+  const add = (text: string) => {
+    const run: HostalRichRun = { text }
+    if (open.includes('strong')) run.bold = true
+    if (open.includes('em')) run.italic = true
+    if (href !== undefined) run.href = href
+    runs!.push(run)
+  }
+  RICH_TAG.lastIndex = 0
+  while (RICH_TAG.lastIndex < value.length) {
+    const match = RICH_TAG.exec(value)
+    if (!match) return null
+    const [, slash, tag, attribute, address, text] = match
+    if (text !== undefined) {
+      if (runs) {
+        const plain = decodeRich(text)
+        if (plain === null) return null
+        // As in any HTML, a new line in the source is a space; <br> breaks the line.
+        add(plain.replace(/\s*[\r\n]\s*/g, ' '))
+      } else if (text.trim()) return null
+      continue
+    }
+    const closing = slash === '/'
+    if (attribute !== undefined && (tag !== 'a' || closing)) return null
+    if (tag === 'p' || tag === 'ul' || tag === 'ol') {
+      if (closing) {
+        const expected = tag === 'p' ? 'paragraph' : tag === 'ul' ? 'bullets' : 'numbers'
+        if (block?.type !== expected || open.length || (tag !== 'p' && runs)) return null
+        blocks.push(block)
+        block = null
+        runs = null
+      } else {
+        if (block) return null
+        if (tag === 'p') block = { type: 'paragraph', runs: (runs = []) }
+        else block = { type: tag === 'ul' ? 'bullets' : 'numbers', items: [] }
+      }
+    } else if (tag === 'li') {
+      if (!block || block.type === 'paragraph' || open.length || closing !== Boolean(runs)) return null
+      if (closing) runs = null
+      else block.items.push((runs = []))
+    } else if (!runs) return null
+    else if (tag === 'br') {
+      if (closing) return null
+      add('\n')
+    } else if (closing) {
+      if (open.pop() !== tag) return null
+      if (tag === 'a') href = undefined
+    } else {
+      if (open.includes(tag!)) return null
+      if (tag === 'a') {
+        const link = decodeRich(address ?? '')
+        if (link === null || !RICH_LINK.test(link)) return null
+        href = link
+      }
+      open.push(tag!)
+    }
+  }
+  return block ? null : blocks
+}
+
+function richRunsHtml(runs: HostalRichRun[]): string {
+  let html = ''
+  for (let i = 0; i < runs.length; ) {
+    const { href } = runs[i]!
+    let inner = ''
+    for (; i < runs.length && runs[i]!.href === href; i += 1) {
+      const run = runs[i]!
+      let text = escapeText(run.text).replace(/\n/g, '<br>')
+      if (run.italic) text = `<em>${text}</em>`
+      if (run.bold) text = `<strong>${text}</strong>`
+      inner += text
+    }
+    html += href === undefined ? inner : `<a href="${escapeAttr(href)}">${inner}</a>`
+  }
+  return html
+}
+
+/**
+ * The paragraphs and lists of a `richtext` value, for drawing them with your own components.
+ * Never throws: a value that isn't formatted text comes back as plain paragraphs.
+ */
+export function parseRichText(value: null | string | undefined): HostalRichBlock[] {
+  const text = value ?? ''
+  return (
+    readRichText(text) ??
+    text
+      .split(/\n\s*\n/)
+      .filter((part) => part.trim())
+      .map((part) => ({ type: 'paragraph', runs: [{ text: part.trim() }] }))
+  )
+}
+
+/**
+ * A `richtext` value as HTML that is safe to put in the page: only `<p>`, `<ul>`, `<ol>`,
+ * `<li>`, `<strong>`, `<em>`, `<br>` and `<a href>`, whatever the value holds. '' when it has no words.
+ */
+export function richTextHtml(value: null | string | undefined): string {
+  const blocks = parseRichText(value)
+  const lines = blocks.flatMap((block) => (block.type === 'paragraph' ? [block.runs] : block.items))
+  if (!lines.some((runs) => runs.some((run) => run.text.trim()))) return ''
+  return blocks
+    .map((block) => {
+      if (block.type === 'paragraph') return `<p>${richRunsHtml(block.runs)}</p>`
+      const tag = block.type === 'bullets' ? 'ul' : 'ol'
+      return `<${tag}>${block.items.map((runs) => `<li>${richRunsHtml(runs)}</li>`).join('')}</${tag}>`
+    })
+    .join('')
+}
+
 export type SeoTagInput = {
   canonical?: string
   description?: string
@@ -237,9 +370,9 @@ export function copySeoOverrides(seo: HostalCopySeo | null | undefined): SeoTagI
 /** One part of a repeating card that editors can change (a manifest list entry's `fields`). */
 export type HostalListField = {
   help?: string
-  kind?: 'choice' | 'color' | 'image' | 'paragraph' | 'text' | 'toggle' | 'url'
+  kind?: 'choice' | 'color' | 'image' | 'paragraph' | 'richtext' | 'text' | 'toggle' | 'url'
   label: string
-  /** Longest text the design has room for (text and paragraph). */
+  /** Longest text the design has room for (text, paragraph and richtext). */
   maxLength?: number
   name: string
   /** What a choice offers. */
@@ -322,9 +455,10 @@ export function resolveList(
     for (const field of config.fields) {
       const fill = (text: string) =>
         text
-          .replace(/\{([a-z][a-z0-9_]*)\}/gi, (_all, name: string) =>
-            item && Object.prototype.hasOwnProperty.call(item.data, name) ? String(item.data[name] ?? '') : '',
-          )
+          .replace(/\{([a-z][a-z0-9_]*)\}/gi, (_all, name: string) => {
+            const fact = item && Object.prototype.hasOwnProperty.call(item.data, name) ? String(item.data[name] ?? '') : ''
+            return field.kind === 'richtext' ? escapeText(fact) : fact
+          })
           .trim()
       const link = field.kind === 'url' || field.kind === 'image'
       const shared = template[field.name]
@@ -340,7 +474,7 @@ export function resolveList(
         const filled = written ? candidate.trim() : fill(candidate)
         // What an editor wrote must suit the field; the site's own data is trusted.
         if ((written || candidate !== field.template) && filled && !suitsField(field, filled)) continue
-        text = link ? resolveMediaUrl(siteOrigin, filled) : filled
+        text = link ? resolveMediaUrl(siteOrigin, filled) : field.kind === 'richtext' ? richTextHtml(filled) : filled
         break
       }
       fields[field.name] = text
@@ -353,6 +487,7 @@ export function resolveList(
 
 function suitsField(field: HostalListField, text: string): boolean {
   if (field.kind === 'url' || field.kind === 'image') return /^(?:\/(?![/\\])|https:\/\/[^\s/])\S*$/.test(text)
+  if (field.kind === 'richtext') return readRichText(text) !== null
   if (field.kind === 'color') return /^#[0-9a-f]{6}$/i.test(text)
   if (field.kind === 'toggle') return text === 'true' || text === 'false'
   if (field.kind === 'choice') return !field.options || field.options.some((option) => option.value === text)
@@ -394,6 +529,7 @@ const builtInText = new WeakMap<Element, string>()
 /**
  * Applies a copy key-value map to DOM elements annotated with:
  *   - `data-copy-key`: sets `textContent` (a blank value shows the built-in text again)
+ *     With `data-copy-rich` on the same element, a `richtext` value: paragraphs, lists, bold, italic and links
  *   - `data-copy-href`: sets `href` (only safe `/` or `https://` URLs)
  *   - `data-copy-src`: sets `src` (resolves `/_media/*` against `siteOrigin`)
  */
@@ -405,8 +541,14 @@ export function applyCopyToDom(
   for (const el of root.querySelectorAll('[data-copy-key]')) {
     const key = el.getAttribute('data-copy-key')
     if (key && Object.prototype.hasOwnProperty.call(copyMap, key)) {
-      if (!builtInText.has(el)) builtInText.set(el, el.textContent ?? '')
+      const rich = el.hasAttribute('data-copy-rich')
+      if (!builtInText.has(el)) builtInText.set(el, (rich ? el.innerHTML : el.textContent) ?? '')
       const text = String(copyMap[key] ?? '')
+      if (rich) {
+        // richTextHtml only ever gives the few tags above, with everything else escaped.
+        el.innerHTML = richTextHtml(text) || builtInText.get(el)!
+        continue
+      }
       el.textContent = text.trim() ? text : builtInText.get(el)!
     }
   }
