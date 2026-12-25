@@ -1,6 +1,6 @@
 ---
 name: hostal-site-integration
-description: Reconfigure or build a website to integrate with The Hostal Service (Hostal CMS + Cloudflare edge). Use when onboarding an existing site (React, Next.js, Astro, Vite, static HTML, Cloudflare Workers) to Hostal's Content-only mode, wiring Site copy (`copy-sets`), making colors, choices and repeating items (from the site's own data or added by editors) editable, adding CMS-managed landing pages (`/_data/<slug>.json`), enabling Live Preview (`?hostalPreview=1`), configuring deploy hooks, hybrid `fallbackOrigin`, or site-scoped MCP access.
+description: Reconfigure or build a website to integrate with The Hostal Service (Hostal CMS + Cloudflare edge). Use when onboarding an existing site (React, Next.js, Astro, Vite, static HTML, Cloudflare Workers) to Hostal as a CMS site, wiring Site copy (`copy-sets`), making colors, choices and repeating items (from the site's own data or added by editors) editable, adding CMS-managed landing pages (`/_data/<slug>.json`), enabling Live Preview (`?hostalPreview=1`), configuring deploy hooks, hybrid `fallbackOrigin`, or site-scoped MCP access.
 ---
 
 # Hostal Site Integration Skill
@@ -11,13 +11,13 @@ The public copy of this skill and the client file is the `Curie-and-Co/hostal-ki
 
 ## 0. Who Does What
 
-Connecting a site has two halves. You (the agent in the client site's repository) do the code half. A Hostal platform admin (Curie and Co) does the Hostal half, because only platform admins can create sites, set Delivery and Preview URL, and load a copy manifest. Never try to do the admin half yourself, and never ask for Hostal admin credentials.
+Connecting a site has two halves. You (the agent in the client site's repository) do the code half. A Hostal platform admin (Curie and Co) does the Hostal half, because only platform admins can create sites, set the site type and Preview URL, and load a copy manifest. Never try to do the admin half yourself, and never ask for Hostal admin credentials.
 
 | Step | Who | Where |
 | --- | --- | --- |
 | Audit the site, decide what editors may change | You (confirm the list with the person) | Client repo |
 | Write `copy-manifest.json` and wire the code (fetch, defaults, Live Preview, CSP) | You | Client repo, one PR |
-| Create the site in Hostal, set **Delivery = Content only** and **Preview URL** | Hostal admin | `app.hostalservice.net/admin` → Sites |
+| Create the site in Hostal, set its type to **CMS** and add **Their site's URL** | Hostal admin | `app.hostalservice.net/admin` → New customer or New site |
 | Load the manifest (`copy-sync`) | Hostal admin | **Load site copy** on the site in Hostal's `/admin` |
 | Invite editors, optional deploy hooks and MCP token | Hostal admin / site owner | `/admin` and Studio |
 | Check Live Preview and a real publish end to end | You and the person | Preview URL + Hostal |
@@ -40,12 +40,12 @@ Pick the mode that matches how the site is hosted:
 
 | Mode | Hostal `delivery` | When to use | What the client site does |
 | --- | --- | --- | --- |
-| **A. Content-only: Site copy (`copy-sets`)** | `content` | Existing custom app (e.g. React/Vite/Next/Cloudflare Worker) where layout & interactivity stay in code and editors only edit approved text, links, and images. | Defines `copy-manifest.json`, fetches `/_data/copy/<slug>.json`, falls back to built-in defaults, wires `?hostalPreview=1`. |
-| **B. Content-only: Landing pages (`pages`)** | `content` | Existing custom app that also wants editors to assemble campaign/landing pages out of Hostal's visual blocks (`sections[]`). | Fetches `/_data/<slug>.json` (or `/_data/index.json` for `home`), renders `sections[]` with app-native components, wires `?hostalPreview=1`. |
+| **A. CMS site: Site copy (`copy-sets`)** | `content` | Existing custom app (e.g. React/Vite/Next/Cloudflare Worker) where layout & interactivity stay in code and editors only edit approved text, links, and images. | Defines `copy-manifest.json`, fetches `/_data/copy/<slug>.json`, falls back to built-in defaults, wires `?hostalPreview=1`. |
+| **B. CMS site: Landing pages (`pages`)** | `content` | Existing custom app that also wants editors to assemble campaign/landing pages out of Hostal's visual blocks (`sections[]`). | Fetches `/_data/<slug>.json` (or `/_data/index.json` for `home`), renders `sections[]` with app-native components, wires `?hostalPreview=1`. |
 | **C. Static site + Deploy hooks** | `content` | Static Astro/Next/Vite site hosted on Cloudflare Pages, Vercel, Netlify, or GitHub Pages that reads Hostal JSON at **build time**. | Fetches `/_data/copy/<slug>.json` and `/_data/<slug>.json` during build; registers a deploy hook URL in Hostal Sites so publishes trigger rebuilds. |
 | **D. Hybrid (`fallbackOrigin`)** | `pages` | Marketing pages hosted on Hostal's Cloudflare edge, while unmatched/dynamic routes (e.g. `/shop/*`, `/api/*`) reverse-proxy to an external app. | Platform admin sets `fallbackOrigin` (pure `https://` origin, no path) on the Site. |
 
-A single Content-only site commonly combines **A + B** (locked `copy-sets` for core app pages + `pages` for new campaign landing pages).
+A single CMS site commonly combines **A + B** (locked `copy-sets` for core app pages + `pages` for new campaign landing pages).
 
 ### 1a. Recon the client repository first
 
@@ -361,7 +361,7 @@ If you cannot download it, implement the same behavior from the rules below.
 
 ## 4. Reconfiguring a Site for CMS Landing Pages (`/_data/<slug>.json`)
 
-When a content-only site also wants editors to create or edit block-based landing pages in Hostal:
+When a CMS site also wants editors to create or edit block-based landing pages in Hostal:
 
 1. **Fetch page JSON:**
    - `slug === 'home'` → `${siteOrigin}/_data/index.json`
@@ -461,10 +461,10 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 ```md
 ### Hostal admin hand-off
 - Site name: <name>   Content address: <subdomain> (copy is served from https://<subdomain>.hostalservice.dev)
-- Where the site is hosted: Somewhere else (Delivery: Content only)
+- Site type: CMS
 - Their site's URL (Preview URL): <https://staging.example.com>
 - Copy manifest URL for copy-sync: <https:// raw URL of copy-manifest.json on the merged branch or staging site>
-- New customer: use New customer in /admin (creates the workspace, this site and the owner's login). Existing customer: add the site under Sites
+- New customer: use New customer in /admin (creates the workspace, this site and the owner's login). Existing customer: use New site in /admin
 - Then: Hostal admin opens the site in /admin and pastes the URL above under Load site copy
 - Client env vars to set after the site exists: HOSTAL_SITE_ORIGIN=https://<subdomain>.hostalservice.dev, HOSTAL_CMS_ORIGIN=https://app.hostalservice.net
 - Editors to invite (role editor): <names/emails the person gave you, or "ask the owner">
