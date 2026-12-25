@@ -13,7 +13,7 @@ In any Claude Code session:
 /plugin install hostal@hostal
 ```
 
-Then ask, for example: "Use the hostal-site-integration skill to connect this site to Hostal as a content-only site." To get new versions, run `/plugin marketplace update hostal`, or turn on auto-update for `hostal` under **Marketplaces** in `/plugin`.
+Then ask, for example: "Use the hostal-site-integration skill to connect this site to Hostal as a CMS site." To get new versions, run `/plugin marketplace update hostal`, or turn on auto-update for `hostal` under **Marketplaces** in `/plugin`.
 
 If Claude Code can't clone the repository on a machine without a GitHub SSH key, set `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` and try again.
 

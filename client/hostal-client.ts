@@ -1,4 +1,4 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit 07233a0). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit 3bd0dbf). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
