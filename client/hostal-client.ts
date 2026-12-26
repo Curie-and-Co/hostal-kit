@@ -1,4 +1,4 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit 3bd0dbf). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit 83cb7a0). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
@@ -321,6 +321,30 @@ export function richTextHtml(value: null | string | undefined): string {
     .join('')
 }
 
+/** The moment a `date` value names, read as UTC so that its day never shifts, or null. */
+function readDate(value: string): null | { at: Date; time: boolean } {
+  const match = /^(\d{4}-\d{2}-(\d{2}))(T\d{2}:\d{2})?$/.exec(value)
+  if (!match) return null
+  const at = new Date(`${match[1]}${match[3] ?? 'T00:00'}:00Z`)
+  // 2027-02-30 would roll over into March.
+  return Number.isNaN(at.getTime()) || at.getUTCDate() !== Number(match[2]) ? null : { at, time: Boolean(match[3]) }
+}
+
+/**
+ * A `date` value (`2027-03-14`, or `2027-03-14T18:30` with a time) in words, for example
+ * `formatDate(copy['event.date'], { weekday: 'long', month: 'long', day: 'numeric' }, 'en-US')`.
+ * Without options: the long date, with the time when it has one. The day and time are the ones the
+ * editor picked, in every time zone. A value that isn't a date comes back as it is.
+ */
+export function formatDate(value: null | string | undefined, options?: Intl.DateTimeFormatOptions, locale?: string): string {
+  const text = value?.trim() ?? ''
+  const date = readDate(text)
+  if (!date) return text
+  const wanted: Intl.DateTimeFormatOptions = options ? { ...options } : { dateStyle: 'long', timeStyle: 'short' }
+  if (!date.time) for (const part of ['timeStyle', 'hour', 'minute', 'second', 'dayPeriod'] as const) delete wanted[part]
+  return new Intl.DateTimeFormat(locale, { ...wanted, timeZone: 'UTC' }).format(date.at)
+}
+
 export type SeoTagInput = {
   canonical?: string
   description?: string
@@ -370,10 +394,15 @@ export function copySeoOverrides(seo: HostalCopySeo | null | undefined): SeoTagI
 /** One part of a repeating card that editors can change (a manifest list entry's `fields`). */
 export type HostalListField = {
   help?: string
-  kind?: 'choice' | 'color' | 'image' | 'paragraph' | 'richtext' | 'text' | 'toggle' | 'url'
+  kind?: 'choice' | 'color' | 'date' | 'file' | 'image' | 'number' | 'paragraph' | 'richtext' | 'text' | 'toggle' | 'url'
   label: string
+  /** Most digits a number can have after its point. */
+  decimals?: number
+  /** The largest and smallest number the design works with. */
+  max?: number
   /** Longest text the design has room for (text, paragraph and richtext). */
   maxLength?: number
+  min?: number
   name: string
   /** What a choice offers. */
   options?: { label: string; value: string }[]
@@ -381,6 +410,8 @@ export type HostalListField = {
   swatches?: string[]
   /** What the part says on every card; `{name}` inserts a fact from the item's data. */
   template: string
+  /** Lets editors add a time to a date. */
+  time?: boolean
 }
 
 /** A manifest list entry's `list`: use the same object for the manifest and `resolveList`. */
@@ -460,7 +491,7 @@ export function resolveList(
             return field.kind === 'richtext' ? escapeText(fact) : fact
           })
           .trim()
-      const link = field.kind === 'url' || field.kind === 'image'
+      const link = field.kind === 'url' || field.kind === 'image' || field.kind === 'file'
       const shared = template[field.name]
       const candidates = [isRecord(own) ? own[field.name] : undefined, shared, field.template]
       let text = ''
@@ -486,9 +517,11 @@ export function resolveList(
 }
 
 function suitsField(field: HostalListField, text: string): boolean {
-  if (field.kind === 'url' || field.kind === 'image') return /^(?:\/(?![/\\])|https:\/\/[^\s/])\S*$/.test(text)
+  if (field.kind === 'url' || field.kind === 'image' || field.kind === 'file') return /^(?:\/(?![/\\])|https:\/\/[^\s/])\S*$/.test(text)
   if (field.kind === 'richtext') return readRichText(text) !== null
   if (field.kind === 'color') return /^#[0-9a-f]{6}$/i.test(text)
+  if (field.kind === 'date') return readDate(text) !== null
+  if (field.kind === 'number') return /^-?\d+(?:\.\d+)?$/.test(text)
   if (field.kind === 'toggle') return text === 'true' || text === 'false'
   if (field.kind === 'choice') return !field.options || field.options.some((option) => option.value === text)
   return true
@@ -530,7 +563,8 @@ const builtInText = new WeakMap<Element, string>()
  * Applies a copy key-value map to DOM elements annotated with:
  *   - `data-copy-key`: sets `textContent` (a blank value shows the built-in text again)
  *     With `data-copy-rich` on the same element, a `richtext` value: paragraphs, lists, bold, italic and links
- *   - `data-copy-href`: sets `href` (only safe `/` or `https://` URLs)
+ *     With `data-copy-date` on the same element, a `date` value in words: "full", "long" (also when empty), "medium" or "short"
+ *   - `data-copy-href`: sets `href` (only safe `/` or `https://` URLs; resolves `/_media/*`, for a `file`)
  *   - `data-copy-src`: sets `src` (resolves `/_media/*` against `siteOrigin`)
  */
 export function applyCopyToDom(
@@ -549,13 +583,20 @@ export function applyCopyToDom(
         el.innerHTML = richTextHtml(text) || builtInText.get(el)!
         continue
       }
+      const style = el.getAttribute('data-copy-date')
+      if (style !== null && readDate(text.trim())) {
+        const dateStyle = style === 'full' || style === 'medium' || style === 'short' ? style : 'long'
+        el.textContent = formatDate(text, { dateStyle, timeStyle: 'short' }, document.documentElement.lang || undefined)
+        if (el.tagName === 'TIME') el.setAttribute('datetime', text.trim())
+        continue
+      }
       el.textContent = text.trim() ? text : builtInText.get(el)!
     }
   }
   for (const el of root.querySelectorAll('[data-copy-href]')) {
     const key = el.getAttribute('data-copy-href')
     if (key && Object.prototype.hasOwnProperty.call(copyMap, key)) {
-      const href = String(copyMap[key] ?? '').trim()
+      const href = resolveMediaUrl(siteOrigin, String(copyMap[key] ?? ''))
       if (href && (/^\/(?!\/)/.test(href) || /^https:\/\//.test(href))) {
         el.setAttribute('href', href)
       }

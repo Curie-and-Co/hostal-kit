@@ -154,11 +154,13 @@ Create `copy-manifest.json` in the client repo root (or `src/hostal/copy-manifes
 - `slug`: lowercase letters, digits, single hyphens (`/^[a-z0-9]+(?:-[a-z0-9]+)*$/`), unique per manifest.
 - `previewPath`: optional relative path starting with `/` (e.g. `/`, `/classes`), no protocol or `//`.
 - `key`: `/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i`, max 100 chars, unique per page.
-- `kind`: one of `"text"` (single line, no `\r`/`\n`, max 300 chars), `"paragraph"` (max 5000 chars), `"richtext"` (bold, italic, links and lists, max 5000 characters of words, see below), `"url"` (relative `/...` or `https://...`, max 2000 chars), `"image"` (relative `/...` or `https://...`, max 2000 chars), `"color"` (`#RRGGBB`), `"choice"` (one of its `options`), `"toggle"` (`"true"` or `"false"`), `"list"` (repeating items, see below).
+- `kind`: one of `"text"` (single line, no `\r`/`\n`, max 300 chars), `"paragraph"` (max 5000 chars), `"richtext"` (bold, italic, links and lists, max 5000 characters of words, see below), `"url"` (relative `/...` or `https://...`, max 2000 chars), `"image"` (relative `/...` or `https://...`, max 2000 chars), `"color"` (`#RRGGBB`), `"choice"` (one of its `options`), `"toggle"` (`"true"` or `"false"`), `"date"` (`YYYY-MM-DD`, see below), `"number"` (`12` or `12.5`, see below), `"file"` (a PDF's address, see below), `"list"` (repeating items, see below).
 - `section`: optional heading the line sits under in Studio, max 80 chars. Without it, lines group by the part of the key before the first dot.
 - `maxLength`: optional, `text`, `paragraph` and `richtext` only, up to the kind's own limit.
 - `options`: required for `choice`: 2 to 50 of `{ "value", "label" }`.
 - `swatches`: optional for `color`: up to 24 `#RRGGBB` colors.
+- `time`: optional for `date`: `true` lets editors add a time.
+- `min`, `max`, `decimals`: optional for `number`.
 - `default`: required string that passes validation for its `kind` (optional for `list`).
 - A setting Hostal doesn't know is an error, so a typo such as `maxlength` can't pass unnoticed.
 
@@ -223,6 +225,54 @@ const html = richTextHtml(copy['about.story'])
 
 Put it in a `<div>`, not a `<p>`: it brings its own paragraphs. In plain HTML, add `data-copy-rich` next to `data-copy-key` on that `<div>`.
 
+#### Dates and numbers (`kind: "date"` and `kind: "number"`)
+
+Use `date` for an event's day or a deadline, so editors pick it from a calendar and the page can sort by it or hide what is over. Use `number` for a count or an amount. Both also work as list fields.
+
+```json
+{
+  "key": "gala.date",
+  "label": "Gala date",
+  "kind": "date",
+  "time": true,
+  "default": "2027-03-14T18:30"
+}
+```
+
+```json
+{
+  "key": "gala.seats",
+  "label": "Seats left",
+  "kind": "number",
+  "min": 0,
+  "max": 500,
+  "decimals": 0,
+  "default": "120"
+}
+```
+
+- A `date` value is `2027-03-14`. With `"time": true` editors can add a time, so handle both `2027-03-14` and `2027-03-14T18:30`. It has no time zone: it is the day and time at the place itself.
+- Show it with the client's `formatDate(value, options, locale)`, where `options` are those of `Intl.DateTimeFormat`: `formatDate(copy['gala.date'], { weekday: 'long', month: 'long', day: 'numeric' }, 'en-US')`. Don't use `new Date(value).toLocaleDateString()`: it can show the day before. A value that isn't a date comes back unchanged.
+- Dates sort as plain text: `cards.sort((a, b) => a.fields.date.localeCompare(b.fields.date))`.
+- A `number` value is text such as `"12"` or `"12.5"`, with no commas or currency signs. Show it with `Number(value).toLocaleString('en-US')`. `min`, `max` and `decimals` (0 to 6; 0 means whole numbers) are optional.
+- In plain HTML, add `data-copy-date="long"` (or `full`, `medium`, `short`) next to `data-copy-key`. On a `<time>` element it also sets `datetime`.
+- When a field that held words becomes a `date` or `number`, words that don't fit are dropped and the default is used. In a list only that part of each item is dropped, so write down the old dates before you load the manifest. Items already in Hostal are not replaced by a new `default`; "Undo all changes" on the list puts the new one in, and loses what editors changed.
+
+#### Files (`kind: "file"`)
+
+A PDF editors can replace themselves: a menu, a flyer, a form. They upload it in Studio or pick one from the site's media library.
+
+```json
+{
+  "key": "gala.flyer",
+  "label": "Gala flyer",
+  "kind": "file",
+  "default": "/files/gala-flyer.pdf"
+}
+```
+
+The value is an address, like a `url`. An uploaded file is `/_media/<filename>`: `fetchCopy` and `resolveList` turn it into a full address, and in the preview use `resolveMediaUrl(siteOrigin, value)`. Put it on a link: `<a href={resolveMediaUrl(siteOrigin, copy['gala.flyer'])}>`. In plain HTML use `data-copy-href="gala.flyer"`. Only PDFs can be uploaded; for anything else use `url` with a link to where the file lives. Hide the link when a list item's file is empty.
+
 #### Repeating items (`kind: "list"`)
 
 Use a `list` entry when the page repeats one card for each item: classes, events, products, team members, testimonials, FAQs. The items can come from data the site already loads, from editors, or both. The site's own items are never stored in Hostal: new ones appear by themselves. Editors change the wording all cards share, and can reorder, hide or reword single cards.
@@ -248,7 +298,7 @@ Use a `list` entry when the page repeats one card for each item: classes, events
 ```
 
 - `data`: the facts editors can place in the text, as `{name}`. Every `{…}` in a template must be listed here.
-- `fields`: the parts of the card editors can change. `kind` is any kind above except `list`, with the same settings (`maxLength`, `options`, `swatches`); `template` is what the part says with no edits. `titleField` (default: the first field) names a card in Studio.
+- `fields`: the parts of the card editors can change. `kind` is any kind above except `list`, with the same settings (`maxLength`, `options`, `swatches`, `time`, `min`, `max`, `decimals`); `template` is what the part says with no edits. `titleField` (default: the first field) names a card in Studio.
 - `canAdd: true` lets editors add items of their own, fill in every field, and remove them again. `maxItems` is how many the design has room for. Leave `canAdd` out when each card needs data only the site has, such as a buy link.
 - `canArrange: false` makes the list wording-only: no reordering or hiding.
 - `default` can be left out. Facts that must stay right (price, stock, access, the buy link) belong in `data`, not `fields`, and the component keeps reading them from the item itself.
@@ -288,6 +338,8 @@ With `canAdd`, some cards come back with `added: true` and an id that starts wit
 ```
 
 Give built-in items their own words through `data` (`"template": "{quote}"` with a `quote` fact), so each one keeps its text.
+
+To start such a list with items editors can change or remove, put them in the entry's `default`, as JSON text in the form below: `"default": "{\"added\":[{\"id\":\"own-gala\",\"fields\":{\"name\":\"Winter gala\"}}]}"`. "Undo all changes" in Studio goes back to that default. With `"data": []`, Studio shows only the items themselves, not the shared wording.
 
 `id` must be stable (a slug or database id, never the position). `resolveList` never throws: with nothing published, or edits it can't read, it returns the site's own cards. The two calls that talk to Studio, `sendPreviewList` and `connectLivePreview`, take the same `cmsOrigins`.
 
@@ -337,7 +389,7 @@ mkdir -p src/hostal
 curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/client/hostal-client.ts > src/hostal/client.ts
 ```
 
-It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `resolveMediaUrl`, `parseRichText` / `richTextHtml` (formatted text), `resolveList` / `listItemKey` / `sendPreviewList` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`, plus `data-copy-rich` for formatted text), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
+It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `resolveMediaUrl`, `parseRichText` / `richTextHtml` (formatted text), `formatDate` (dates), `resolveList` / `listItemKey` / `sendPreviewList` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`, plus `data-copy-rich` for formatted text and `data-copy-date` for dates), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
 
 If you cannot download it, implement the same behavior from the rules below.
 
