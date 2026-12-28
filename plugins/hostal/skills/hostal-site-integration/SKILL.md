@@ -13,7 +13,7 @@ The public copy of this skill and the client file is the `Curie-and-Co/hostal-ki
 
 ## 0. Who Does What
 
-Connecting a site has two halves. You (the agent in the client site's repository) do the code half. A Hostal platform admin (Curie and Co) does the Hostal half, because only platform admins can create sites, set the site type and Preview URL, and load a copy manifest. Never try to do the admin half yourself, and never ask for Hostal admin credentials.
+Connecting a site has two halves. You (the agent in the client site's repository) do the code half. A Hostal platform admin (Curie and Co) does the Hostal half, because only platform admins can create sites, set the site type and Preview URL, and load a copy manifest (or allow agents to, per site: `propose_copy_manifest` in section 7). Never try to do the admin half yourself, and never ask for Hostal admin credentials.
 
 | Step | Who | Where |
 | --- | --- | --- |
@@ -490,7 +490,8 @@ Hostal's MCP server gives agents the setup guides without an account, and one si
 - **Endpoint:** `POST https://app.hostalservice.net/api/mcp` (JSON-RPC 2.0)
 - **Auth:** `Authorization: Bearer hst_<token>` (generated per site in Studio → Integrations → MCP & Agent Access)
 - **Scopes:** `draft_only` (default — human approval required to publish) or `can_publish`.
-- **Before changing a site's fields:** `get_copy_manifest` returns the fields the site has in Hostal now, as a manifest. Its `default`s are the current values, so don't copy them over the defaults in the repository. Edit the repository's `copy-manifest.json`, then run `check_copy_manifest` to see which fields would be added or removed. Loading it is still the Hostal admin's step.
+- **Before changing a site's fields:** `get_copy_manifest` returns the fields the site has in Hostal now, as a manifest. Its `default`s are the current values, so don't copy them over the defaults in the repository. Edit the repository's `copy-manifest.json`, then run `check_copy_manifest` to see which fields would be added or removed. Then hand it to the Hostal admin, or load it yourself where that is allowed (next point).
+- **Changing a site's fields:** `propose_copy_manifest` loads a manifest as drafts, new pages included. It works only on sites where a Hostal admin has turned on **Let AI agents change this site's fields**; `check_copy_manifest` answers `canPropose: true` there. Send every page. On a page you send, a field you leave out is removed, so confirm removals with the person first. Pages you leave out stay as they are, and words editors wrote in fields that stay are kept. Merge and deploy the code that reads a new field before anyone publishes the draft. A `can_publish` token can publish it with `publish_document`; ask the person first.
 - **Content tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, `list_media`. In a copy set, a `color` is `#RRGGBB`, a `choice` one of its options' values, a `toggle` `true` or `false`, and a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`.
 
 
@@ -539,4 +540,4 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 - Optional: deploy hook URL <url or none>; MCP access <yes/no, scope draft_only>
 ```
 
-Whenever the manifest changes later (new keys, removed keys), the admin runs `copy-sync` again. It keeps every value editors already wrote and saves structural changes as a draft for someone to publish.
+Whenever the manifest changes later (new keys, removed keys), the admin loads it again with **Load site copy**, or you do with `propose_copy_manifest` where the site allows it (section 7). Either way it keeps every value editors already wrote and saves changed fields as a draft for someone to publish.
