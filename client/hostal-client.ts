@@ -1,9 +1,9 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit 2ff7ebe). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit 1f46aeb). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
  * Works in:
- *   - Build-time / SSR (Astro, Next.js, Cloudflare Workers, Node): `fetchCopy`, `fetchPage`, `resolveMediaUrl`
+ *   - Build-time / SSR (Astro, Next.js, Cloudflare Workers, Node): `fetchCopy`, `fetchPage`, `fetchPosts`, `fetchPost`, `resolveMediaUrl`
  *   - Browser Live Preview: `connectLivePreview`, `applyCopyToDom`, `isHostalPreview`
  */
 
@@ -178,6 +178,186 @@ export async function fetchPage(
   } catch {
     return { page: fallback, source: 'fallback' }
   }
+}
+
+/** Words of a post that look the same from start to end. `href` is '' without a link; a line break is "\n". */
+export type HostalPostRun = { bold: boolean; href: string; italic: boolean; text: string }
+
+/** One piece of a post's text, in reading order. Only the parts its `kind` needs are filled in. */
+export type HostalPostBlock = {
+  alt: string
+  /** A list's lines. `depth` 1 is the outer list, 2 a list inside it. */
+  items: { depth: number; runs: HostalPostRun[] }[]
+  kind: 'heading' | 'image' | 'list' | 'paragraph' | 'quote'
+  /** A heading's level, 1 to 6. Editors choose 2, 3 or 4. */
+  level: number
+  /** A numbered list. */
+  ordered: boolean
+  runs: HostalPostRun[]
+  src: string
+}
+
+/** A post as a list of posts shows it. */
+export type HostalPostSummary = {
+  /** When it was published: ISO time in UTC, such as "2027-03-14T18:30:00.000Z". */
+  date: string
+  excerpt: string
+  /**
+   * The fields your manifest gives posts (`posts.fields`), by name: a list of texts for `tags`, text for
+   * every other kind. A field a post was published without is missing, so read it with `postText` or `postTags`.
+   * A list of posts leaves out `richtext` fields.
+   */
+  fields: Record<string, string | string[]>
+  /** The cover photo's full address, or ''. */
+  image: string
+  imageAlt: string
+  slug: string
+  title: string
+}
+
+export type HostalPost = HostalPostSummary & {
+  blocks: HostalPostBlock[]
+  /** `canonical` is '' unless an editor set it: fill in your own address for the post. */
+  seo?: HostalPageSeo
+}
+
+/** `missing`: Hostal answered, and there is nothing published. `unreachable`: it could not be asked. */
+export type HostalPostSource = 'missing' | 'published' | 'unreachable'
+
+const str = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+function readSummary(origin: string, raw: Partial<HostalPostSummary>): HostalPostSummary {
+  return {
+    slug: str(raw.slug),
+    title: str(raw.title),
+    date: str(raw.date),
+    excerpt: str(raw.excerpt),
+    fields: isRecord(raw.fields) ? raw.fields : {},
+    image: resolveMediaUrl(origin, str(raw.image)),
+    imageAlt: str(raw.imageAlt),
+  }
+}
+
+function readPost(origin: string, raw: Partial<HostalPost>): HostalPost {
+  return {
+    ...readSummary(origin, raw),
+    blocks: (Array.isArray(raw.blocks) ? raw.blocks : []).map((block) => ({ ...block, src: resolveMediaUrl(origin, str(block.src)) })),
+    ...(raw.seo ? { seo: { ...raw.seo, image: resolveMediaUrl(origin, str(raw.seo.image)) } } : {}),
+  }
+}
+
+async function fetchData<T>(url: string, opts: FetchOptions): Promise<{ data: null | T; source: HostalPostSource }> {
+  try {
+    const res = await (opts.fetchImpl ?? fetch)(url, {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 5_000),
+    })
+    if (res.status === 404) return { data: null, source: 'missing' }
+    if (!res.ok) return { data: null, source: 'unreachable' }
+    return { data: (await res.json()) as T, source: 'published' }
+  } catch {
+    return { data: null, source: 'unreachable' }
+  }
+}
+
+/**
+ * The site's published posts, newest first (at most 200), without their text. Never throws.
+ * A static build should stop when `source` is 'unreachable', or it would go live with no posts.
+ */
+export async function fetchPosts(
+  siteOrigin: string,
+  opts: FetchOptions = {},
+): Promise<{ posts: HostalPostSummary[]; source: HostalPostSource }> {
+  const origin = normalizeOrigin(siteOrigin)
+  const { data, source } = await fetchData<{ posts?: unknown }>(`${origin}/_data/lists/posts.json`, opts)
+  if (!data) return { posts: [], source }
+  if (!Array.isArray(data.posts)) return { posts: [], source: 'unreachable' }
+  return { posts: (data.posts as Partial<HostalPostSummary>[]).map((post) => readSummary(origin, post)), source }
+}
+
+/** One published post with its text. Never throws. Answer 404 for 'missing' and 503 for 'unreachable'. */
+export async function fetchPost(
+  siteOrigin: string,
+  slug: string,
+  opts: FetchOptions = {},
+): Promise<{ post: HostalPost | null; source: HostalPostSource }> {
+  // Anything else can't be a post, and must not reach another file on Hostal.
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return { post: null, source: 'missing' }
+  const origin = normalizeOrigin(siteOrigin)
+  const { data, source } = await fetchData<Partial<HostalPost>>(`${origin}/_data/posts/${slug}.json`, opts)
+  if (!data) return { post: null, source }
+  if (typeof data.title !== 'string') return { post: null, source: 'unreachable' }
+  return { post: readPost(origin, { ...data, slug }), source }
+}
+
+/** A post's own field as text, or '' when the post has none. For a `tags` field, its first tag. */
+export function postText(post: Pick<HostalPostSummary, 'fields'>, name: string): string {
+  const value = Object.prototype.hasOwnProperty.call(post.fields, name) ? post.fields[name] : ''
+  return str(Array.isArray(value) ? value[0] : value)
+}
+
+/** The words of a post's `tags` field, or an empty list. */
+export function postTags(post: Pick<HostalPostSummary, 'fields'>, name: string): string[] {
+  const value = Object.prototype.hasOwnProperty.call(post.fields, name) ? post.fields[name] : []
+  return Array.isArray(value) ? value.filter((tag) => typeof tag === 'string') : []
+}
+
+const POST_LINK = /^(?:\/(?![/\\])|[#?]|https?:\/\/[^\s/]|mailto:[^\s@]+@|tel:\+?\d)\S*$/i
+const POST_IMAGE = /^(?:\/(?![/\\])|https?:\/\/[^\s/])\S*$/i
+
+function postRunsHtml(runs: HostalPostRun[]): string {
+  return richRunsHtml(
+    runs.map((run) => ({
+      text: run.text,
+      ...(run.bold ? { bold: true as const } : {}),
+      ...(run.italic ? { italic: true as const } : {}),
+      ...(POST_LINK.test(run.href) ? { href: run.href } : {}),
+    })),
+  )
+}
+
+function postListHtml(block: HostalPostBlock): string {
+  const tag = block.ordered ? 'ol' : 'ul'
+  let html = ''
+  let depth = 0
+  for (const item of block.items) {
+    // A line can go in by one level at most: there is no line in between to hold a deeper list.
+    const wanted = Math.min(Math.max(1, item.depth), depth + 1)
+    if (wanted > depth) html += `<${tag}>`
+    else {
+      for (; depth > wanted; depth -= 1) html += `</li></${tag}>`
+      html += '</li>'
+    }
+    depth = wanted
+    html += `<li>${postRunsHtml(item.runs)}`
+  }
+  return html + `</li></${tag}>`.repeat(depth)
+}
+
+/**
+ * A post's text as HTML that is safe to put in the page: only headings, `<p>`, `<ul>`, `<ol>`,
+ * `<li>`, `<blockquote>`, `<img>`, `<strong>`, `<em>`, `<br>` and `<a href>`, without classes, so your
+ * own CSS decides how it looks. To use your own components instead, draw `post.blocks`.
+ */
+export function postHtml(blocks: HostalPostBlock[]): string {
+  return blocks
+    .map((block) => {
+      switch (block.kind) {
+        case 'heading': {
+          const level = Math.min(Math.max(Math.trunc(block.level) || 2, 1), 6)
+          return `<h${level}>${postRunsHtml(block.runs)}</h${level}>`
+        }
+        case 'image':
+          return POST_IMAGE.test(block.src) ? `<img src="${escapeAttr(block.src)}" alt="${escapeAttr(block.alt)}" loading="lazy">` : ''
+        case 'list':
+          return postListHtml(block)
+        case 'quote':
+          return `<blockquote><p>${postRunsHtml(block.runs)}</p></blockquote>`
+        default:
+          return `<p>${postRunsHtml(block.runs)}</p>`
+      }
+    })
+    .join('')
 }
 
 function escapeAttr(value: string): string {
@@ -644,6 +824,8 @@ export type LivePreviewOptions = {
   onCopy?: (copyMap: Record<string, string>) => void
   /** Called whenever a Page (landing page) draft updates in Payload Live Preview. */
   onPage?: (page: HostalPagePayload) => void
+  /** Called whenever a post's draft changes, on the page that shows one post. */
+  onPost?: (post: HostalPost) => void
   /** Called when Studio asks to highlight or clear a key in the preview. */
   onHighlight?: (key: string | null, opts: { scroll: boolean }) => void
   /**
@@ -750,7 +932,7 @@ function setDomActiveKey(key: string | null, scroll: boolean): Element | null {
 
 /**
  * Connects a page opened with `?hostalPreview=1` to Payload's Live Preview postMessage
- * stream, supporting both Site copy (`copy-sets`) and Landing pages (`pages`).
+ * stream, supporting Site copy (`copy-sets`), Landing pages (`pages`) and posts.
  * Returns a cleanup function that removes the message and click listeners.
  */
 export function connectLivePreview(opts: LivePreviewOptions): () => void {
@@ -796,6 +978,11 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
         }
       }
       opts.onCopy(map)
+      return
+    }
+
+    if (msg.data.kind === 'post') {
+      opts.onPost?.(readPost(normalizeOrigin(opts.siteOrigin), msg.data as Partial<HostalPost>))
       return
     }
 

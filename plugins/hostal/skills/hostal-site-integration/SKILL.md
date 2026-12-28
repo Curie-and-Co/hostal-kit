@@ -1,6 +1,6 @@
 ---
 name: hostal-site-integration
-description: Reconfigure or build a website to integrate with The Hostal Service (Hostal CMS + Cloudflare edge). Use when onboarding an existing site (React, Next.js, Astro, Vite, static HTML, Cloudflare Workers) to Hostal as a CMS site, wiring Site copy (`copy-sets`), making colors, choices and repeating items (from the site's own data or added by editors) editable, adding CMS-managed landing pages (`/_data/<slug>.json`), enabling Live Preview (`?hostalPreview=1`), configuring deploy hooks, hybrid `fallbackOrigin`, or site-scoped MCP access.
+description: Reconfigure or build a website to integrate with The Hostal Service (Hostal CMS + Cloudflare edge). Use when onboarding an existing site (React, Next.js, Astro, Vite, static HTML, Cloudflare Workers) to Hostal as a CMS site, wiring Site copy (`copy-sets`), making colors, choices and repeating items (from the site's own data or added by editors) editable, adding CMS-managed landing pages (`/_data/<slug>.json`), showing posts (a blog or news) that editors write in Hostal, enabling Live Preview (`?hostalPreview=1`), configuring deploy hooks, hybrid `fallbackOrigin`, or site-scoped MCP access.
 ---
 
 # Hostal Site Integration Skill
@@ -47,7 +47,7 @@ Pick the mode that matches how the site is hosted:
 | **C. Static site + Deploy hooks** | `content` | Static Astro/Next/Vite site hosted on Cloudflare Pages, Vercel, Netlify, or GitHub Pages that reads Hostal JSON at **build time**. | Fetches `/_data/copy/<slug>.json` and `/_data/<slug>.json` during build; registers a deploy hook URL in Hostal Sites so publishes trigger rebuilds. |
 | **D. Hybrid (`fallbackOrigin`)** | `pages` | Marketing pages hosted on Hostal's Cloudflare edge, while unmatched/dynamic routes (e.g. `/shop/*`, `/api/*`) reverse-proxy to an external app. | Platform admin sets `fallbackOrigin` (pure `https://` origin, no path) on the Site. |
 
-A single CMS site commonly combines **A + B** (locked `copy-sets` for core app pages + `pages` for new campaign landing pages).
+A single CMS site commonly combines **A + B** (locked `copy-sets` for core app pages + `pages` for new campaign landing pages). Any CMS site can also have **posts**, such as a blog or news, that editors write in Hostal (section 4a).
 
 ### 1a. Recon the client repository first
 
@@ -71,7 +71,8 @@ Every published asset is served from the site's Hostal origin (`https://<subdoma
 | **Site copy set** | `/_data/copy/<slug>.json` | `{ "kind": "copy", "path": "/copy/<slug>", "slug": "<slug>", "title": "...", "copy": { "<key>": "<value>" } }` |
 | **Home page** (`slug: "home"`) | `/_data/index.json` | `PageData` (`title`, `description`, `sections[]`, `blocks[]`, `posts[]`, `theme`, `chrome`) |
 | **Other page** | `/_data/<slug>.json` | `PageData` |
-| **Blog post** | `/_data/posts/<slug>.json` | `PageData` (`kind: "post"`, `date`, `blocks[]`) |
+| **List of posts** (CMS sites) | `/_data/lists/posts.json` | `{ "kind": "posts", "posts": [{ "slug", "title", "date", "excerpt", "image", "imageAlt" }] }`, newest first, at most 200. Not there until the first post is published |
+| **Post** | `/_data/posts/<slug>.json` | `PageData` (`kind: "post"`, `date`, `blocks[]`), and on CMS sites `slug`, `excerpt`, `image` and `imageAlt` |
 | **Uploaded media** | `/_media/<encoded-filename>` | Binary asset; image copy entries return `/_media/<filename>` when uploaded media is set |
 
 **Critical resilience rule:** Always keep built-in defaults in the client app and catch fetch errors silently. If Hostal has not published a document yet or is unreachable, the site must render its built-in defaults without crashing or showing a blank screen.
@@ -391,7 +392,7 @@ mkdir -p src/hostal
 curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/client/hostal-client.ts > src/hostal/client.ts
 ```
 
-It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `resolveMediaUrl`, `parseRichText` / `richTextHtml` (formatted text), `formatDate` (dates), `resolveList` / `listItemKey` / `sendPreviewList` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`, plus `data-copy-rich` for formatted text and `data-copy-date` for dates), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
+It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `fetchPosts` / `fetchPost` / `postHtml` (posts, section 4a), `resolveMediaUrl`, `parseRichText` / `richTextHtml` (formatted text), `formatDate` (dates), `resolveList` / `listItemKey` / `sendPreviewList` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`, plus `data-copy-rich` for formatted text and `data-copy-date` for dates), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onPost, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
 
 If you cannot download it, implement the same behavior from the rules below.
 
@@ -433,7 +434,84 @@ When a CMS site also wants editors to create or edit block-based landing pages i
      ```
    - Supported Hostal block slugs: `hero`, `statement`, `splitMedia`, `cardGrid`, `accordion`, `metrics`, `logos`, `richTextSection`, `postFeed`, `whopPricing`, `memberResources`, `newsletter`, `inquiryForm`, `ctaBanner`.
    - Always include a safe fallback renderer for unrecognized block kinds and wrap sections in an Error Boundary.
-3. **Wire Live Preview:** Listen for `msg.type === 'payload-live-preview'` where `typeof msg.data?.title === 'string'` and replace the page state with `msg.data`.
+3. **Wire Live Preview:** Listen for `msg.type === 'payload-live-preview'` where `typeof msg.data?.title === 'string'` and replace the page state with `msg.data`. A draft whose `kind` is `post` is a post, not a page (section 4a).
+
+---
+
+## 4a. Posts: a Blog or News Editors Write
+
+Editors write posts in Studio under **Posts**: a title, formatted text (headings, bold, italic, links, lists, quotes and pictures), a cover photo and a short summary, with drafts, scheduling and publishing. Your app draws the list and each post in its own design. Use this for news, a blog or updates, where each entry needs its own page. For a few cards on one page, a `list` entry is simpler.
+
+It takes two routes in the app, such as `/blog` and `/blog/<slug>`, and one setting in Hostal: the **Posts address** (`/blog`). Until that is set, Studio hides Posts for the site.
+
+```ts
+import { connectLivePreview, fetchPost, fetchPosts, isHostalPreview, postHtml } from './hostal-client'
+
+// /blog
+const { posts, source } = await fetchPosts(siteOrigin) // [{ slug, title, date, excerpt, image, imageAlt, fields }]
+
+// /blog/<slug>
+const { post, source } = await fetchPost(siteOrigin, slug) // the same, plus blocks and seo
+const html = post ? postHtml(post.blocks) : ''
+
+// /blog/<slug>, in the browser, in the preview only
+if (isHostalPreview()) {
+  const stop = connectLivePreview({ siteOrigin, cmsOrigins, onPost: (draft) => show(draft) })
+}
+```
+
+- **`source`** is `published`, `missing` or `unreachable`; neither function throws. For a post, answer 404 for `missing` and 503 for `unreachable`, so a short outage doesn't take posts out of search engines. For the list, `missing` means there are no posts yet. A static build must stop on `unreachable`, or it goes live without posts.
+- **The text:** `postHtml(blocks)` returns safe HTML without classes: `<h1>` to `<h6>`, `<p>`, `<ul>`, `<ol>`, `<li>`, `<blockquote>`, `<img>`, `<strong>`, `<em>`, `<br>` and `<a>`. It is the only post value to put in the page as HTML. Style those tags inside your own container. To use your own components, draw `post.blocks` instead: each has a `kind` (`heading`, `paragraph`, `list`, `quote` or `image`).
+- **The date** is a moment in UTC, not a plain day, so `formatDate` doesn't fit it. Name the site's time zone, or the server and the browser can show different days: `new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'America/Los_Angeles' }).format(new Date(post.date))`. In the preview it is empty for a post that was never published, so check for that first.
+- **The cover photo** can be empty: leave its space out then. `image` is a full address.
+- **SEO:** pass `post.seo` to `seoHeadTags` with your own address for the post: `seoHeadTags({ ...post.seo, canonical: post.seo.canonical || myOrigin + '/blog/' + post.slug })`.
+- **Live Preview** opens `<Preview URL><Posts address>/<slug>?hostalPreview=1`. If the site is in a folder of its domain (`https://example.github.io/shop/`), the Posts address includes that folder: `/shop/blog`. A new post isn't published yet, so in the preview that route must draw an empty post page and wait for `onPost`, not answer 404. A static site needs a route that can draw any slug in the preview.
+- **Static sites** need a deploy hook, so publishing a post rebuilds the list and makes the post's page. Add posts to your sitemap and feed yourself.
+- The plain HTML script (`hostal-copy.js`) doesn't draw posts. Use the TypeScript client.
+
+**Your own post fields.** When posts need more than a title, text, photo and summary, such as categories, a series or a video link, list those fields in the manifest under `posts`. Studio shows them below the post's text, and each post comes with their values in `post.fields`. A site that takes only posts from Hostal can leave `pages` out.
+
+```json
+{
+  "pages": [],
+  "posts": {
+    "fields": [
+      { "name": "categories", "label": "Categories", "kind": "tags", "suggestions": ["Recipes", "Sleep"] },
+      { "name": "series", "label": "Series", "kind": "tags", "maxItems": 1, "section": "Series" },
+      { "name": "part", "label": "Part number", "kind": "number", "min": 1, "decimals": 0, "section": "Series" },
+      { "name": "videoUrl", "label": "YouTube link", "kind": "url", "help": "Paste the whole address." }
+    ]
+  }
+}
+```
+
+- **Each field** has a `name` (letters, digits and `_`, starting with a letter), a `label` and a `kind`, and can have `help` and a `section` heading. Up to 40 fields.
+- **`kind`** is `tags`, or one of these Site copy kinds with the same settings: `text`, `paragraph`, `richtext`, `url`, `color`, `choice`, `toggle`, `date`, `number`. There is no `image` or `file` field: use the cover photo, or pictures in the text.
+- **`tags`** holds a list of short texts. Editors pick from `suggestions` and from what other posts use, or type a new one. `maxItems` (1 to 20) limits how many; 1 suits a series or a main category. Use `choice` when only values your code knows will work, such as a color name.
+- **In code**, use `postTags(post, 'categories')` for a `tags` field (a list) and `postText(post, 'videoUrl')` for any other kind (text, `''` when empty). They also work for a post that was published before you added the field. `toggle`, `date` and `number` values are text, as in Site copy. `richtext` goes through `richTextHtml`.
+- **`fetchPosts` leaves out `richtext` fields**, because a list can hold 200 posts. `fetchPost` has every field.
+- **Loading them:** a Hostal admin loads the manifest with **Load site copy**. Post fields have no draft: editors see them at once, and agents can't load them. Values of a field you remove stay in Hostal, unused.
+
+**Posts the site already has.** Put them in one JSON file, and the Hostal admin loads it under **Load posts the site already has** on the site's page in `/admin`, after the manifest. They are published right away. A post whose `slug` is already there is skipped.
+
+```json
+{
+  "posts": [
+    {
+      "slug": "spring-update",
+      "title": "Spring update",
+      "date": "2026-03-14T18:30:00Z",
+      "excerpt": "A short summary.",
+      "body": "<p>First paragraph, with <strong>bold</strong> words.</p><ul><li>A list</li></ul>",
+      "fields": { "categories": ["Sleep"], "videoUrl": "https://youtu.be/abc" }
+    }
+  ]
+}
+```
+
+- `slug` and `title` are required. Without a `date`, the post gets the moment it is loaded, and lists are ordered by date.
+- `body` is plain text with an empty line between paragraphs, or HTML with only `<p>`, `<ul>`, `<ol>`, `<li>`, `<strong>`, `<em>`, `<br>` and `<a href="…">`. Headings, pictures and cover photos are not loaded: add them in Studio.
+- Serve the file from the site if that is easy, or put it in the hand-off. Loading reads it in the browser, so an address must allow other sites to read it (CORS); otherwise paste the file.
 
 ---
 
@@ -446,7 +524,7 @@ When a CMS site also wants editors to create or edit block-based landing pages i
    ```
    (Include `http://localhost:8787` only in local development.) Avoid `X-Frame-Options: DENY` / `SAMEORIGIN` on previewable routes.
 2. **Strict `postMessage` origin check:** Never accept `payload-live-preview` messages without verifying `ALLOWED_CMS_ORIGINS.has(event.origin)`.
-3. **Safe rendering:** Render CMS text as text nodes (never `innerHTML` / `dangerouslySetInnerHTML`) and reject non-`/` / non-`https://` URLs.
+3. **Safe rendering:** Render CMS text as text nodes (never `innerHTML` / `dangerouslySetInnerHTML`, except for the strings `richTextHtml` and `postHtml` return) and reject non-`/` / non-`https://` URLs.
 
 ---
 
@@ -492,7 +570,7 @@ Hostal's MCP server gives agents the setup guides without an account, and one si
 - **Scopes:** `draft_only` (default — human approval required to publish) or `can_publish`.
 - **Before changing a site's fields:** `get_copy_manifest` returns the fields the site has in Hostal now, as a manifest. Its `default`s are the current values, so don't copy them over the defaults in the repository. Edit the repository's `copy-manifest.json`, then run `check_copy_manifest` to see which fields would be added or removed. Then hand it to the Hostal admin, or load it yourself where that is allowed (next point).
 - **Changing a site's fields:** `propose_copy_manifest` loads a manifest as drafts, new pages included. It works only on sites where a Hostal admin has turned on **Let AI agents change this site's fields**; `check_copy_manifest` answers `canPropose: true` there. Send every page. On a page you send, a field you leave out is removed, so confirm removals with the person first. Pages you leave out stay as they are, and words editors wrote in fields that stay are kept. Merge and deploy the code that reads a new field before anyone publishes the draft. A `can_publish` token can publish it with `publish_document`; ask the person first.
-- **Content tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, `list_media`. In a copy set, a `color` is `#RRGGBB`, a `choice` one of its options' values, a `toggle` `true` or `false`, and a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`.
+- **Content tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, `list_media`. In a copy set, a `color` is `#RRGGBB`, a `choice` one of its options' values, a `toggle` `true` or `false`, and a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. `propose_post_draft` sets a post's title, excerpt and your own post fields (`fields`), not its text. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`.
 
 
 **SEO on a site with its own app.** Copy sets publish an `seo` object (`title`, `description`, `image`, `noIndex`) in `/_data/copy/<slug>.json` with only what an editor or agent set; empty values mean "keep the app's own tag". With `@hostal/client`: `const { copy, seo } = await fetchCopy(...)`, then `seoHeadTags({ ...yourDefaults, ...copySeoOverrides(seo) })` in the server-rendered `<head>`. Full pages publish a complete `seo` object (smart defaults filled in) that `seoHeadTags(page.seo)` renders as is.
@@ -511,7 +589,8 @@ Before considering a site integration complete, verify:
 - [ ] Each `list` entry: Studio shows every card, changing the shared wording changes them all, reordering and hiding one card works (unless `canArrange` is false), adding and removing one works (with `canAdd`), and prices and buy links still come from the site's own data.
 - [ ] Each `color`, `choice` and `toggle` changes what it says it does, and text stays readable on any color an editor can pick.
 - [ ] Each `maxLength` is the longest text that still looks right on a phone.
-- [ ] No CMS value is passed to `dangerouslySetInnerHTML`, and link URLs are restricted to `/` or `https://`.
+- [ ] With posts: the list, a post with a picture, a post without a cover photo and an unknown slug (404) all look right, a new post shows in Studio's preview while it is written, and publishing, unpublishing and deleting one change the live site.
+- [ ] No CMS value is passed to `dangerouslySetInnerHTML` except what `richTextHtml` or `postHtml` returned, and link URLs are restricted to `/` or `https://`.
 
 **Testing before Hostal has the site (Hostal admins, or anyone with access to the Hostal repo):** run Studio from the Hostal repo on `http://localhost:8787` (its `README.md`, "Getting started"), set the site's Preview URL to the client app's local address, and allow `http://localhost:8787` as a CMS origin and in `frame-ancestors`, in local development only. If you cannot run it, at least prove the fallback path (Hostal unreachable renders every default) and say in the PR that Live Preview is untested.
 
@@ -532,6 +611,8 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 - Site name: <name>   Content address: <subdomain> (copy is served from https://<subdomain>.hostalservice.dev)
 - Site type: CMS
 - Their site's URL (Preview URL): <https://staging.example.com>
+- Posts address: <the path of the app's posts page, such as /blog, or "no posts"> (Hostal admin: under Posts on the site's page in /admin)
+- Posts to load: <address of the posts file, the file itself, or "none"> (Hostal admin: under Posts, Load posts the site already has, after the copy manifest)
 - Copy manifest URL for copy-sync: <https:// raw URL of copy-manifest.json on the merged branch or staging site>
 - New customer: use New customer in /admin (creates the workspace, this site and the owner's login). Existing customer: use New site in /admin
 - Then: Hostal admin opens the site in /admin and pastes the URL above under Load site copy
