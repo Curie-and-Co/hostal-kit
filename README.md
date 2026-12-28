@@ -37,4 +37,4 @@ To pin a version, replace `main` with a commit from this repository's history.
 
 ## What isn't here
 
-Creating a site in Hostal, setting its delivery mode and Preview URL, and loading a copy manifest are done by a Hostal admin at Curie and Co. The skill tells your agent what to hand over.
+Creating a site in Hostal, setting its delivery mode and Preview URL, and loading a copy manifest are done by a Hostal admin at Curie and Co. For a site that is already set up, they can allow your agent to load field changes itself, as drafts. The skill tells your agent what to hand over.
