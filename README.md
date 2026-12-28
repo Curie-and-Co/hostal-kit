@@ -17,7 +17,11 @@ Then ask, for example: "Use the hostal-site-integration skill to connect this si
 
 If Claude Code can't clone the repository on a machine without a GitHub SSH key, set `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` and try again.
 
+The plugin also connects Claude Code to Hostal's MCP server, so your agent reads the current setup guides instead of a copy. It needs no account and can't see any site.
+
 ### Other agents
+
+Any agent that supports MCP can read the same guides from `https://app.hostalservice.net/api/mcp` (HTTP, no token), with the tools `list_docs`, `search_docs` and `read_docs`. `check_copy_manifest` finds mistakes in a copy manifest.
 
 The skill is a plain `SKILL.md` at `plugins/hostal/skills/hostal-site-integration/SKILL.md`. Agents that read skills folders (Codex, Cursor, Gemini CLI and others) can use a copy of that folder, for example in `.agents/skills/` or `.claude/skills/` of the site's repository.
 
