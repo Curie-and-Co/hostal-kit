@@ -7,7 +7,9 @@ description: Reconfigure or build a website to integrate with The Hostal Service
 
 Use this skill when setting up or reconfiguring a website to use **The Hostal Service** (`app.hostalservice.net` / `<subdomain>.hostalservice.dev`).
 
-The public copy of this skill and the client file is the `Curie-and-Co/hostal-kit` repository (https://github.com/Curie-and-Co/hostal-kit). If you are working in a client site's repository, the copy there may be newer than the one you loaded: `curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/plugins/hostal/skills/hostal-site-integration/SKILL.md`. (Hostal admins: the source it is copied from is `.agents/skills/hostal-site-integration/SKILL.md` in the private Hostal repository.)
+**Get the current rules first.** Hostal's MCP server serves this skill as the guide `site-setup`, always at the version Hostal runs. If you have its tools, call `read_docs` with `{"doc": "site-setup"}` and follow that text where it differs from this file. The server needs no account for this (section 7). Don't copy these rules into the client's repository: a guide file there goes stale. Keep only facts about that site in its README.
+
+The public copy of this skill and the client file is the `Curie-and-Co/hostal-kit` repository (https://github.com/Curie-and-Co/hostal-kit). Without the MCP server, fetch the newest copy from there: `curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/plugins/hostal/skills/hostal-site-integration/SKILL.md`. (Hostal admins: the source it is copied from is `.agents/skills/hostal-site-integration/SKILL.md` in the private Hostal repository.)
 
 ## 0. Who Does What
 
@@ -164,7 +166,7 @@ Create `copy-manifest.json` in the client repo root (or `src/hostal/copy-manifes
 - `default`: required string that passes validation for its `kind` (optional for `list`).
 - A setting Hostal doesn't know is an error, so a typo such as `maxlength` can't pass unnoticed.
 
-**Check the manifest before you hand it over.** No account is needed and nothing is stored. The answer is `{"ok":true,...}` with what Hostal read, or `{"ok":false,"problems":[...]}` with every mistake:
+**Check the manifest before you hand it over.** No account is needed and nothing is stored. Use the MCP tool `check_copy_manifest`, or the address below. The answer is `{"ok":true,...}` with what Hostal read, or `{"ok":false,"problems":[...]}` with every mistake:
 
 ```sh
 curl -sS -X POST https://app.hostalservice.net/api/copy-manifest/check \
@@ -469,13 +471,27 @@ If the client site builds statically (Cloudflare Pages, Vercel, Netlify, GitHub 
 
 ---
 
-## 7. Site-Scoped MCP Access (AI Agent Workflows)
+## 7. MCP Server (Setup Guides and Site Content)
 
-External AI agents can safely read and propose draft edits for a site via Hostal's MCP endpoint:
+Hostal's MCP server gives agents the setup guides without an account, and one site's content with that site's token.
+
+**Without a token** (safe to commit as `.mcp.json` in the client's repository; the `hostal` plugin already includes it):
+
+```json
+{ "mcpServers": { "hostal": { "type": "http", "url": "https://app.hostalservice.net/api/mcp" } } }
+```
+
+- `list_docs`: the guides and their sections.
+- `search_docs`: finds sections by a few words (`query`).
+- `read_docs`: one guide (`doc`), or one `section` of it.
+- `check_copy_manifest`: lists every mistake in a `manifest`. With a site token it also says what loading it would change on that site. It never changes anything.
+
+**With a site token**, agents can also read the site and propose draft edits. Never commit a token:
 - **Endpoint:** `POST https://app.hostalservice.net/api/mcp` (JSON-RPC 2.0)
 - **Auth:** `Authorization: Bearer hst_<token>` (generated per site in Studio → Integrations → MCP & Agent Access)
 - **Scopes:** `draft_only` (default — human approval required to publish) or `can_publish`.
-- **Available tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, `list_media`. In a copy set, a `color` is `#RRGGBB`, a `choice` one of its options' values, a `toggle` `true` or `false`, and a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`.
+- **Before changing a site's fields:** `get_copy_manifest` returns the fields the site has in Hostal now, as a manifest. Its `default`s are the current values, so don't copy them over the defaults in the repository. Edit the repository's `copy-manifest.json`, then run `check_copy_manifest` to see which fields would be added or removed. Loading it is still the Hostal admin's step.
+- **Content tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, `list_media`. In a copy set, a `color` is `#RRGGBB`, a `choice` one of its options' values, a `toggle` `true` or `false`, and a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`.
 
 
 **SEO on a site with its own app.** Copy sets publish an `seo` object (`title`, `description`, `image`, `noIndex`) in `/_data/copy/<slug>.json` with only what an editor or agent set; empty values mean "keep the app's own tag". With `@hostal/client`: `const { copy, seo } = await fetchCopy(...)`, then `seoHeadTags({ ...yourDefaults, ...copySeoOverrides(seo) })` in the server-rendered `<head>`. Full pages publish a complete `seo` object (smart defaults filled in) that `seoHeadTags(page.seo)` renders as is.

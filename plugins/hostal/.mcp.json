@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hostal": {
+      "type": "http",
+      "url": "https://app.hostalservice.net/api/mcp"
+    }
+  }
+}
