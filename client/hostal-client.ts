@@ -1,4 +1,4 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit b188678). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit d9647ab). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
@@ -1022,11 +1022,17 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
 
     if (Array.isArray(msg.data.entries) && opts.onCopy) {
       const map: Record<string, string> = {}
-      for (const row of msg.data.entries as { key?: string; media?: { filename?: string; url?: string }; value?: string }[]) {
+      for (const row of msg.data.entries as { key?: string; kind?: string; media?: { filename?: string; url?: string }; value?: string }[]) {
         if (row && typeof row.key === 'string') {
           const mediaUrl = row.media?.filename
             ? `/_media/${encodeURIComponent(row.media.filename)}`
             : row.media?.url
+          // A list holds the descriptions of its own photos, so only an image's value is taken apart.
+          if (row.kind !== 'image' && !mediaUrl) {
+            const own = row.value ?? ''
+            map[row.key] = resolveMediaUrl(opts.siteOrigin, own.trim() ? own : (opts.defaults?.[row.key] ?? ''))
+            continue
+          }
           const image = readImage(row.value ?? '')
           const words = mediaUrl ? image.chosen : image.alt
           const src = mediaUrl || image.src
