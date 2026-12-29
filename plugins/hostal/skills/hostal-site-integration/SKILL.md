@@ -381,7 +381,7 @@ Inline JSON is also supported via `HOSTAL_COPY_MANIFEST_JSON`.
 ### Step 3: Wire fetching, defaults, and Live Preview in the client app
 
 **Environment configuration:**
-- `HOSTAL_SITE_ORIGIN` (e.g. `VITE_HOSTAL_SITE_ORIGIN` / `NEXT_PUBLIC_HOSTAL_SITE_ORIGIN`): `https://<subdomain>.hostalservice.dev` (or `http://<subdomain>.localhost:8080` locally).
+- `HOSTAL_SITE_ORIGIN` (e.g. `VITE_HOSTAL_SITE_ORIGIN` / `NEXT_PUBLIC_HOSTAL_SITE_ORIGIN`): `https://<subdomain>.hostalservice.dev` (or `http://<subdomain>.localhost:8080` locally). The subdomain is known only once the site exists in Hostal: it is the site's **Content address**, and Hostal suggests one with a random ending, such as `metfix-k3vq`. So read it from this setting and don't guess it in code.
 - `HOSTAL_CMS_ORIGIN`: `https://app.hostalservice.net` (add your local Studio, `http://localhost:8787`, in local dev).
 
 **Use the `@hostal/client` SDK (recommended):**
@@ -608,7 +608,7 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 
 ```md
 ### Hostal admin hand-off
-- Site name: <name>   Content address: <subdomain> (copy is served from https://<subdomain>.hostalservice.dev)
+- Site name: <name>   Content address: use the one Hostal suggests (or, only if the code already names one: <subdomain>)
 - Site type: CMS
 - Their site's URL (Preview URL): <https://staging.example.com>
 - Posts address: <the path of the app's posts page, such as /blog, or "no posts"> (Hostal admin: under Posts on the site's page in /admin)
@@ -616,7 +616,7 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 - Copy manifest URL for copy-sync: <https:// raw URL of copy-manifest.json on the merged branch or staging site>
 - New customer: use New customer in /admin (creates the workspace, this site and the owner's login). Existing customer: use New site in /admin
 - Then: Hostal admin opens the site in /admin and pastes the URL above under Load site copy
-- Client env vars to set after the site exists: HOSTAL_SITE_ORIGIN=https://<subdomain>.hostalservice.dev, HOSTAL_CMS_ORIGIN=https://app.hostalservice.net
+- Client env vars to set after the site exists: HOSTAL_SITE_ORIGIN=https://<the site's content address>.hostalservice.dev, HOSTAL_CMS_ORIGIN=https://app.hostalservice.net
 - Editors to invite (role editor): <names/emails the person gave you, or "ask the owner">
 - Optional: deploy hook URL <url or none>; MCP access <yes/no, scope draft_only>
 ```
