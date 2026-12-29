@@ -30,7 +30,7 @@ Your PR description must end with the **Hostal admin hand-off** block from secti
 
 1. **Recon** the client repo (section 1a). Do not change anything yet.
 2. **Pick a mode** (section 1). Most existing apps want A (Site copy) only.
-3. **Propose the editable list** to the person: per page, which headings, paragraphs, buttons, links, images and repeating cards (classes, events, products). Keep layout, auth, prices, legal text and anything computed in code unless they ask.
+3. **Propose the editable list** to the person: per page, which headings, paragraphs, buttons, links, images and repeating cards (classes, events, products). Keep layout, auth, prices and anything computed in code unless they ask.
 4. **Write the manifest** and move each default string into one place the code reads from (section 3).
 5. **Wire fetch + fallback + Live Preview + CSP** using `@hostal/client` (section 3, step 3).
 6. **Test** with Hostal unreachable, then with the local Hostal loop or the real site (section 8).
@@ -157,7 +157,7 @@ Create `copy-manifest.json` in the client repo root (or `src/hostal/copy-manifes
 - `slug`: lowercase letters, digits, single hyphens (`/^[a-z0-9]+(?:-[a-z0-9]+)*$/`), unique per manifest.
 - `previewPath`: optional relative path starting with `/` (e.g. `/`, `/classes`), no protocol or `//`.
 - `key`: `/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i`, max 100 chars, unique per page.
-- `kind`: one of `"text"` (single line, no `\r`/`\n`, max 300 chars), `"paragraph"` (max 5000 chars), `"richtext"` (bold, italic, links and lists, max 5000 characters of words, see below), `"url"` (relative `/...` or `https://...`, max 2000 chars), `"image"` (relative `/...` or `https://...`, max 2000 chars), `"color"` (`#RRGGBB`), `"choice"` (one of its `options`), `"toggle"` (`"true"` or `"false"`), `"date"` (`YYYY-MM-DD`, see below), `"number"` (`12` or `12.5`, see below), `"file"` (a PDF's address, see below), `"list"` (repeating items, see below).
+- `kind`: one of `"text"` (single line, no `\r`/`\n`, max 300 chars), `"paragraph"` (max 5000 chars), `"richtext"` (bold, italic, links and lists, max 5000 characters of words, see below), `"url"` (relative `/...` or `https://...`, max 2000 chars), `"image"` (relative `/...` or `https://...`, max 2000 chars), `"color"` (`#RRGGBB`), `"choice"` (one of its `options`), `"toggle"` (`"true"` or `"false"`), `"date"` (`YYYY-MM-DD`, see below), `"number"` (`12` or `12.5`, see below), `"file"` (a PDF's address, see below), `"list"` (repeating items, see below). `"rows"` works only inside a `list`. An `image` value can end in `#alt=` and a description of the photo. The three written kinds can hold a date that keeps itself current.
 - `section`: optional heading the line sits under in Studio, max 80 chars. Without it, lines group by the part of the key before the first dot.
 - `maxLength`: optional, `text`, `paragraph` and `richtext` only, up to the kind's own limit.
 - `options`: required for `choice`: 2 to 50 of `{ "value", "label" }`.
@@ -227,6 +227,35 @@ const html = richTextHtml(copy['about.story'])
 ```
 
 Put it in a `<div>`, not a `<p>`: it brings its own paragraphs. In plain HTML, add `data-copy-rich` next to `data-copy-key` on that `<div>`.
+
+#### Photos (`kind: "image"`)
+
+An `image` value is an address, and can carry a description of what the photo shows, for people who can't see it. The description is part of the value, after `#alt=`, so the whole value still works as a `src`:
+
+```json
+{ "key": "hero.photo", "label": "Hero photo", "kind": "image", "default": "/images/clinic.jpg#alt=The%20front%20door%20of%20the%20clinic" }
+```
+
+- Split it with `imageParts(value)`: `const { src, alt } = imageParts(resolveMediaUrl(siteOrigin, copy['hero.photo']))`. In plain HTML, `data-copy-src` sets `alt` as well.
+- Give each photo's current `alt` text in the default, written with `encodeURIComponent`. Editors see it under the photo as **Photo description**, and write a new one when they swap the photo. Leave it out for a photo that is only decoration.
+- Studio makes a large photo smaller before it is stored: 2400 pixels on its longest side at most. The site can serve it as it is. Editors choose photos of any shape, so give the element a fixed shape and `object-fit: cover`.
+
+#### Dates that keep themselves current
+
+Editors can place a date in any `text`, `paragraph` or `richtext` that follows the site by itself, such as "Last updated August 2026" on a legal page. In Studio they press **+ Date**, choose which date and pick how it looks from examples. You can put one in a `default`:
+
+```json
+{ "key": "terms.updated", "label": "Last updated", "kind": "text", "default": "Last updated {{last_page_update:month-year}}" }
+```
+
+| Written | Is the day |
+| --- | --- |
+| `{{last_page_update:…}}` | this page's copy was last published |
+| `{{last_site_update:…}}` | any copy, page or post on the site was last published |
+
+The part after the colon is how it looks: `month-year` (August 2026), `long` (August 12, 2026), `short` (Aug 12, 2026), `weekday` (Wednesday, August 12, 2026), `numbers` (8/12/2026), `day-first` (12 August 2026) or `year` (2026). It can't be left out.
+
+Hostal writes the date out when it publishes, and in the preview, so **the site needs no code for this**: it only ever gets "Last updated August 2026". The built-in text in the site's own code must therefore hold a real date, not the `{{…}}`. Dates are in English, by the day in US Central time. `maxLength` counts the words the date becomes. They don't work in post fields.
 
 #### Dates and numbers (`kind: "date"` and `kind: "number"`)
 
@@ -301,7 +330,7 @@ Use a `list` entry when the page repeats one card for each item: classes, events
 ```
 
 - `data`: the facts editors can place in the text, as `{name}`. Every `{…}` in a template must be listed here.
-- `fields`: the parts of the card editors can change. `kind` is any kind above except `list`, with the same settings (`maxLength`, `options`, `swatches`, `time`, `min`, `max`, `decimals`); `template` is what the part says with no edits. `titleField` (default: the first field) names a card in Studio.
+- `fields`: the parts of the card editors can change. `kind` is any kind above except `list`, or `rows` (a short list inside the card, below), with the same settings (`maxLength`, `options`, `swatches`, `time`, `min`, `max`, `decimals`); `template` is what the part says with no edits. `titleField` (default: the first field) names a card in Studio.
 - `canAdd: true` lets editors add items of their own, fill in every field, and remove them again. `maxItems` is how many the design has room for. Leave `canAdd` out when each card needs data only the site has, such as a buy link.
 - `canArrange: false` makes the list wording-only: no reordering or hiding.
 - `default` can be left out. Facts that must stay right (price, stock, access, the buy link) belong in `data`, not `fields`, and the component keeps reading them from the item itself.
@@ -345,6 +374,43 @@ Give built-in items their own words through `data` (`"template": "{quote}"` with
 To start such a list with items editors can change or remove, put them in the entry's `default`, as JSON text in the form below: `"default": "{\"added\":[{\"id\":\"own-gala\",\"fields\":{\"name\":\"Winter gala\"}}]}"`. "Undo all changes" in Studio goes back to that default. With `"data": []`, Studio shows only the items themselves, not the shared wording.
 
 `id` must be stable (a slug or database id, never the position). `resolveList` never throws: with nothing published, or edits it can't read, it returns the site's own cards. The two calls that talk to Studio, `sendPreviewList` and `connectLivePreview`, take the same `cmsOrigins`.
+
+#### A short list inside an item (`kind: "rows"`)
+
+Use a `rows` field when each card has a few lines of its own: bullet points, what a price includes, the links in a footer column. Editors add, remove and reorder the lines inside the card. It works only as a field of a `list`.
+
+```json
+{
+  "key": "home.services",
+  "label": "Services",
+  "kind": "list",
+  "list": {
+    "itemLabel": "service",
+    "canAdd": true,
+    "data": [{ "name": "name", "label": "Name" }, { "name": "points", "label": "Bullet points" }],
+    "fields": [
+      { "name": "title", "label": "Title", "kind": "text", "template": "{name}" },
+      {
+        "name": "points",
+        "label": "Bullet points",
+        "kind": "rows",
+        "template": "{points}",
+        "rows": {
+          "itemLabel": "point",
+          "maxItems": 6,
+          "fields": [{ "name": "label", "label": "Point", "kind": "text", "maxLength": 80 }]
+        }
+      }
+    ]
+  }
+}
+```
+
+- `rows.fields`: 1 or more parts of a line, with the same settings as anywhere else. `kind` is `text`, `paragraph`, `url`, `color`, `choice`, `toggle`, `date` or `number`: no photos, files, formatted text or further lists.
+- `rows.itemLabel` is what one line is called in Studio. `rows.maxItems` is how many the design has room for, 50 at most.
+- The value is JSON text: `[{"label":"First"},{"label":"Second"}]`. Read it with `listRows(card.fields.points)`, which gives `[{ label }]` and never throws. `[]` means the editor took every line away.
+- `template` is `""`, that JSON, or one fact alone, such as `"{points}"`. Then pass the site's own lines as that fact: `data: { points: JSON.stringify(service.points.map((label) => ({ label }))) }`.
+- `titleField` can't be a `rows` field.
 
 #### What gets published for a `list`
 
@@ -392,7 +458,7 @@ mkdir -p src/hostal
 curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/client/hostal-client.ts > src/hostal/client.ts
 ```
 
-It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `fetchPosts` / `fetchPost` / `postHtml` (posts, section 4a), `resolveMediaUrl`, `parseRichText` / `richTextHtml` (formatted text), `formatDate` (dates), `resolveList` / `listItemKey` / `sendPreviewList` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`, plus `data-copy-rich` for formatted text and `data-copy-date` for dates), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onPost, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
+It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `fetchPosts` / `fetchPost` / `postHtml` (posts, section 4a), `resolveMediaUrl`, `parseRichText` / `richTextHtml` (formatted text), `formatDate` (dates), `imageParts` (a photo's address and description), `resolveList` / `listItemKey` / `sendPreviewList` / `listRows` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`, plus `data-copy-rich` for formatted text and `data-copy-date` for dates), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onPost, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
 
 If you cannot download it, implement the same behavior from the rules below.
 
@@ -503,6 +569,8 @@ if (isHostalPreview()) {
       "date": "2026-03-14T18:30:00Z",
       "excerpt": "A short summary.",
       "body": "<p>First paragraph, with <strong>bold</strong> words.</p><ul><li>A list</li></ul>",
+      "image": "/images/spring.jpg",
+      "imageAlt": "Tulips by the front door",
       "fields": { "categories": ["Sleep"], "videoUrl": "https://youtu.be/abc" }
     }
   ]
@@ -510,7 +578,8 @@ if (isHostalPreview()) {
 ```
 
 - `slug` and `title` are required. Without a `date`, the post gets the moment it is loaded, and lists are ordered by date.
-- `body` is plain text with an empty line between paragraphs, or HTML with only `<p>`, `<ul>`, `<ol>`, `<li>`, `<strong>`, `<em>`, `<br>` and `<a href="…">`. Headings, pictures and cover photos are not loaded: add them in Studio.
+- `body` is plain text with an empty line between paragraphs, or HTML with only `<p>`, `<ul>`, `<ol>`, `<li>`, `<strong>`, `<em>`, `<br>` and `<a href="…">`. Headings and pictures inside the text are not loaded: add them in Studio.
+- `image` is the cover photo: an `https://` address, or a path on the site, which is read from the site's Preview URL. It must be a JPEG, PNG, WebP, AVIF or GIF of up to 15 MB that anyone can open. Hostal keeps its own copy, so the old address can go away later. `imageAlt` says what the photo shows; without it, the post's title is used.
 - Serve the file from the site if that is easy, or put it in the hand-off. Loading reads it in the browser, so an address must allow other sites to read it (CORS); otherwise paste the file.
 
 ---
@@ -570,7 +639,7 @@ Hostal's MCP server gives agents the setup guides without an account, and one si
 - **Scopes:** `draft_only` (default — human approval required to publish) or `can_publish`.
 - **Before changing a site's fields:** `get_copy_manifest` returns the fields the site has in Hostal now, as a manifest. Its `default`s are the current values, so don't copy them over the defaults in the repository. Edit the repository's `copy-manifest.json`, then run `check_copy_manifest` to see which fields would be added or removed. Then hand it to the Hostal admin, or load it yourself where that is allowed (next point).
 - **Changing a site's fields:** `propose_copy_manifest` loads a manifest as drafts, new pages included. It works only on sites where a Hostal admin has turned on **Let AI agents change this site's fields**; `check_copy_manifest` answers `canPropose: true` there. Send every page. On a page you send, a field you leave out is removed, so confirm removals with the person first. Pages you leave out stay as they are, and words editors wrote in fields that stay are kept. Merge and deploy the code that reads a new field before anyone publishes the draft. A `can_publish` token can publish it with `publish_document`; ask the person first.
-- **Content tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, `list_media`. In a copy set, a `color` is `#RRGGBB`, a `choice` one of its options' values, a `toggle` `true` or `false`, and a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. `propose_post_draft` sets a post's title, excerpt and your own post fields (`fields`), not its text. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`.
+- **Content tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, `list_media`. In a copy set, a `color` is `#RRGGBB`, a `choice` one of its options' values, a `toggle` `true` or `false`, an `image` is an address that can end in `#alt=` and an encoded description, and a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. `propose_post_draft` sets a post's title, excerpt and your own post fields (`fields`), not its text. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`.
 
 
 **SEO on a site with its own app.** Copy sets publish an `seo` object (`title`, `description`, `image`, `noIndex`) in `/_data/copy/<slug>.json` with only what an editor or agent set; empty values mean "keep the app's own tag". With `@hostal/client`: `const { copy, seo } = await fetchCopy(...)`, then `seoHeadTags({ ...yourDefaults, ...copySeoOverrides(seo) })` in the server-rendered `<head>`. Full pages publish a complete `seo` object (smart defaults filled in) that `seoHeadTags(page.seo)` renders as is.
@@ -588,6 +657,7 @@ Before considering a site integration complete, verify:
 - [ ] Publishing in Hostal updates `/_data/copy/<slug>.json` (or `/_data/<slug>.json`) and the live site reflects the published values outside preview mode.
 - [ ] Each `list` entry: Studio shows every card, changing the shared wording changes them all, reordering and hiding one card works (unless `canArrange` is false), adding and removing one works (with `canAdd`), and prices and buy links still come from the site's own data.
 - [ ] Each `color`, `choice` and `toggle` changes what it says it does, and text stays readable on any color an editor can pick.
+- [ ] Each photo's `alt` text comes from Hostal, and a photo of another shape still looks right.
 - [ ] Each `maxLength` is the longest text that still looks right on a phone.
 - [ ] With posts: the list, a post with a picture, a post without a cover photo and an unknown slug (404) all look right, a new post shows in Studio's preview while it is written, and publishing, unpublishing and deleting one change the live site.
 - [ ] No CMS value is passed to `dangerouslySetInnerHTML` except what `richTextHtml` or `postHtml` returned, and link URLs are restricted to `/` or `https://`.
@@ -601,7 +671,7 @@ Before considering a site integration complete, verify:
 Open one PR in the client repo. Besides the repo's own PR rules, include:
 
 1. **What editors can change:** a short table per page (page, key, label, kind; for `list` entries, also the card parts and where the items come from) or a link to `copy-manifest.json`.
-2. **What stays in code** and why (auth, prices, legal, computed text).
+2. **What stays in code** and why (auth, prices, computed text).
 3. **Recon answers** from section 1a.
 4. **Test results:** fallback with Hostal blocked, Live Preview (or "not tested, needs Hostal site"), framing headers checked.
 5. **Hostal admin hand-off** block, filled in:
