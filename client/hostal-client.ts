@@ -1,4 +1,4 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit 0b6e5bd). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit b188678). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
@@ -104,6 +104,34 @@ export function resolveMediaUrl(siteOrigin: string, value: string): string {
     return `${normalizeOrigin(siteOrigin)}${trimmed}`
   }
   return trimmed
+}
+
+/**
+ * An `image` value's address and what the photo shows, as the editor described it. The words sit
+ * after `#alt=` in the value, which browsers ignore, so the whole value also works as a `src`.
+ */
+export function imageParts(value: null | string | undefined): { alt: string; src: string } {
+  const { alt, src } = readImage(value ?? '')
+  return { alt, src }
+}
+
+function readImage(value: string): { alt: string; chosen: string; src: string } {
+  const at = value.search(/#(?:alt|chosen)=/)
+  if (at < 0) return { alt: '', chosen: '', src: value.trim() }
+  const words = new URLSearchParams(value.slice(at + 1).replaceAll('+', '%2B'))
+  return { alt: words.get('alt') ?? '', chosen: words.get('chosen') ?? '', src: value.slice(0, at).trim() }
+}
+
+/** The rows of a `rows` part of a list item, such as the bullet points on a card. Never throws. */
+export function listRows(value: null | string | undefined): Record<string, string>[] {
+  try {
+    const raw: unknown = value ? JSON.parse(value) : []
+    return (Array.isArray(raw) ? raw : [])
+      .filter(isRecord)
+      .map((row) => Object.fromEntries(Object.entries(row).filter((part): part is [string, string] => typeof part[1] === 'string')))
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -571,10 +599,15 @@ export function copySeoOverrides(seo: HostalCopySeo | null | undefined): SeoTagI
   return out
 }
 
+/** One part of a row in a `rows` field. */
+export type HostalRowField = Omit<HostalListField, 'kind' | 'rows' | 'template'> & {
+  kind?: 'choice' | 'color' | 'date' | 'number' | 'paragraph' | 'text' | 'toggle' | 'url'
+}
+
 /** One part of a repeating card that editors can change (a manifest list entry's `fields`). */
 export type HostalListField = {
   help?: string
-  kind?: 'choice' | 'color' | 'date' | 'file' | 'image' | 'number' | 'paragraph' | 'richtext' | 'text' | 'toggle' | 'url'
+  kind?: 'choice' | 'color' | 'date' | 'file' | 'image' | 'number' | 'paragraph' | 'richtext' | 'rows' | 'text' | 'toggle' | 'url'
   label: string
   /** Most digits a number can have after its point. */
   decimals?: number
@@ -586,6 +619,8 @@ export type HostalListField = {
   name: string
   /** What a choice offers. */
   options?: { label: string; value: string }[]
+  /** What one row of a `rows` part holds. */
+  rows?: { fields: HostalRowField[]; itemLabel?: string; maxItems?: number }
   /** Brand colors offered next to the color picker. */
   swatches?: string[]
   /** What the part says on every card; `{name}` inserts a fact from the item's data. */
@@ -665,7 +700,8 @@ export function resolveList(
     const fields: Record<string, string> = {}
     for (const field of config.fields) {
       const fill = (text: string) =>
-        text
+        // Rows are JSON: a fact stands for all of them, never for words inside one.
+        field.kind === 'rows' && !/^\s*\{[a-z][a-z0-9_]*\}\s*$/i.test(text) ? text : text
           .replace(/\{([a-z][a-z0-9_]*)\}/gi, (_all, name: string) => {
             const fact = item && Object.prototype.hasOwnProperty.call(item.data, name) ? String(item.data[name] ?? '') : ''
             return field.kind === 'richtext' ? escapeText(fact) : fact
@@ -681,11 +717,11 @@ export function resolveList(
         if (candidate.trim() === '' && candidate !== shared) continue
         // An added item says exactly what was typed, and has no site data for shared wording to use.
         const written = addedFields && candidate === addedFields[field.name]
-        if (addedFields && !written && /\{[a-z][a-z0-9_]*\}/i.test(candidate)) break
+        if (addedFields && !written && (field.kind === 'rows' ? /^\s*\{\w+\}\s*$/ : /\{[a-z][a-z0-9_]*\}/i).test(candidate)) break
         const filled = written ? candidate.trim() : fill(candidate)
         // What an editor wrote must suit the field; the site's own data is trusted.
         if ((written || candidate !== field.template) && filled && !suitsField(field, filled)) continue
-        text = link ? resolveMediaUrl(siteOrigin, filled) : field.kind === 'richtext' ? richTextHtml(filled) : filled
+        text = link ? resolveMediaUrl(siteOrigin, filled) : field.kind === 'richtext' ? richTextHtml(filled) : field.kind === 'rows' ? cleanRows(field, filled) : filled
         break
       }
       fields[field.name] = text
@@ -696,7 +732,24 @@ export function resolveList(
   })
 }
 
-function suitsField(field: HostalListField, text: string): boolean {
+/** Rows with only the parts the config knows, and only words that suit them. */
+function cleanRows(field: HostalListField, value: string): string {
+  const parts = new Map((field.rows?.fields ?? []).map((part) => [part.name, part]))
+  const rows = listRows(value)
+    .map((row) =>
+      Object.fromEntries(
+        Object.entries(row).filter(([name, text]) => {
+          const part = parts.get(name)
+          return part && (text === '' || suitsField(part, text))
+        }),
+      ),
+    )
+    .filter((row) => Object.values(row).some((text) => text.trim()))
+  return rows.length ? JSON.stringify(rows) : ''
+}
+
+function suitsField(field: Pick<HostalListField, 'kind' | 'options'>, text: string): boolean {
+  if (field.kind === 'rows') return text.trimStart().startsWith('[')
   if (field.kind === 'url' || field.kind === 'image' || field.kind === 'file') return /^(?:\/(?![/\\])|https:\/\/[^\s/])\S*$/.test(text)
   if (field.kind === 'richtext') return readRichText(text) !== null
   if (field.kind === 'color') return /^#[0-9a-f]{6}$/i.test(text)
@@ -786,9 +839,10 @@ export function applyCopyToDom(
     const key = el.getAttribute('data-copy-src')
     if (key && Object.prototype.hasOwnProperty.call(copyMap, key)) {
       const raw = String(copyMap[key] ?? '').trim()
-      const src = resolveMediaUrl(siteOrigin, raw)
+      const { alt, src } = imageParts(resolveMediaUrl(siteOrigin, raw))
       if (src && (/^\/(?!\/)/.test(src) || /^https?:\/\//.test(src))) {
         el.setAttribute('src', src)
+        if (alt) el.setAttribute('alt', alt)
       }
     }
   }
@@ -973,7 +1027,11 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
           const mediaUrl = row.media?.filename
             ? `/_media/${encodeURIComponent(row.media.filename)}`
             : row.media?.url
-          const value = mediaUrl || row.value || ''
+          const image = readImage(row.value ?? '')
+          const words = mediaUrl ? image.chosen : image.alt
+          const src = mediaUrl || image.src
+          // Without a photo there is nothing to describe: the site's own one shows.
+          const value = src && words ? `${src}#alt=${encodeURIComponent(words)}` : src
           map[row.key] = resolveMediaUrl(opts.siteOrigin, value.trim() ? value : (opts.defaults?.[row.key] ?? ''))
         }
       }
