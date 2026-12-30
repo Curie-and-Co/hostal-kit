@@ -242,7 +242,7 @@ An `image` value is an address, and can carry a description of what the photo sh
 
 #### Dates that keep themselves current
 
-Editors can place a date in any `text`, `paragraph` or `richtext` that follows the site by itself, such as "Last updated August 2026" on a legal page. In Studio they press **+ Date**, choose which date and pick how it looks from examples. You can put one in a `default`:
+Editors can place a date in any `text`, `paragraph` or `richtext` that follows the site by itself, such as "Last updated August 2026" on a legal page. In Studio they press **+ Date**, choose which date and pick its **Tags**, such as **Month Day, Year**. Each part then has its own menu (for example **Month**: full name, short name, number or two digits), and one **Capitalization** menu covers the whole date. The field shows the parts as plain green tags, because the real day is only known when someone publishes. For a different capitalization in one part, they add two dates side by side. You can put one in a `default`:
 
 ```json
 { "key": "terms.updated", "label": "Last updated", "kind": "text", "default": "Last updated {{last_page_update:month-year}}" }
@@ -254,6 +254,17 @@ Editors can place a date in any `text`, `paragraph` or `richtext` that follows t
 | `{{last_site_update:…}}` | any copy, page or post on the site was last published |
 
 The part after the colon is how it looks: `month-year` (August 2026), `long` (August 12, 2026), `short` (Aug 12, 2026), `weekday` (Wednesday, August 12, 2026), `numbers` (8/12/2026), `day-first` (12 August 2026) or `year` (2026). It can't be left out.
+
+For any other form, write a pattern instead of a name, such as `{{last_page_update:MMM D, YY}}` (Aug 12, 26):
+
+| Part | Codes |
+| --- | --- |
+| Weekday | `dddd` (Wednesday), `ddd` (Wed) |
+| Day | `D` (5), `DD` (05), `Do` (5th) |
+| Month | `MMMM` (August), `MMM` (Aug), `M` (8), `MM` (08) |
+| Year | `YYYY` (2026), `YY` (26) |
+
+Up to four parts, with spaces, commas, periods, slashes or hyphens between them. End either kind with `:upper` or `:lower` to change the capitals of the whole date: `{{last_page_update:month-year:upper}}` becomes "AUGUST 2026".
 
 Hostal writes the date out when it publishes, and in the preview, so **the site needs no code for this**: it only ever gets "Last updated August 2026". The built-in text in the site's own code must therefore hold a real date, not the `{{…}}`. Dates are in English, by the day in US Central time. `maxLength` counts the words the date becomes. They don't work in post fields.
 
