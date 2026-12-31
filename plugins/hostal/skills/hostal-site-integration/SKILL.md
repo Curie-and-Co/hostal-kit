@@ -361,6 +361,8 @@ sendPreviewList('home', 'classes.cards', items)
 // On each card, in the preview: data-copy-key={listItemKey('classes.cards', id)}
 ```
 
+Studio shows an item's fields inside its card. When an item has an `image` field, or more than four fields, clicking it opens a wider form next to the preview instead.
+
 With `canAdd`, some cards come back with `added: true` and an id that starts with `own-`: the site has no record for those, so draw them from `fields` alone. For a list that lives only in Hostal, such as testimonials, use `"data": []`, pass the built-in ones as `items` (or `[]`), and still call `sendPreviewList`:
 
 ```json
@@ -479,7 +481,7 @@ mkdir -p src/hostal
 curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/client/hostal-client.ts > src/hostal/client.ts
 ```
 
-It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `fetchPosts` / `fetchPost` / `postHtml` (posts, section 4a), `fetchCollection` (shared collections, section 4b), `resolveMediaUrl`, `parseRichText` / `richTextHtml` (formatted text), `formatDate` (dates), `imageParts` (a photo's address and description), `resolveList` / `listItemKey` / `sendPreviewList` / `listRows` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`, plus `data-copy-rich` for formatted text and `data-copy-date` for dates), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onPost, onCollection, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
+It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `fetchPosts` / `fetchPost` / `postHtml` (posts, section 4a), `fetchCollection` / `collectionItemKey` (shared collections, section 4b), `resolveMediaUrl`, `parseRichText` / `richTextHtml` (formatted text), `formatDate` (dates), `imageParts` (a photo's address and description), `resolveList` / `listItemKey` / `sendPreviewList` / `listRows` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`, plus `data-copy-rich` for formatted text and `data-copy-date` for dates), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onPost, onCollection, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
 
 If you cannot download it, implement the same behavior from the rules below.
 
@@ -660,17 +662,20 @@ List collections in the manifest under `collections`. A site that takes only col
 - **`itemLabel`** is what one item is called: Studio's button then says **Add person**.
 - **Order:** editors move items up and down by hand. With `sort` (a `text`, `date` or `number` field, `asc` or `desc`), the list sorts itself and items without a value come last.
 - **`maxItems`** limits how many there can be, up to 500.
-- **Preview:** `previewPath` is a page that shows the collection. `itemPath` is for items with their own page, and must contain `{slug}`. Studio then also shows editors the item's **Web address**. Without either, the preview opens the home page.
+- **`columns`** names up to 3 fields to show next to each item's name in Studio's table: `text`, `date`, `number`, `choice`, `tags` or `toggle` fields, not the `titleField`. Without it, Studio picks two, with a date first. The first `image` field always shows as a small photo. Editors can narrow the table by status and by the first three `tags` and `choice` fields.
+- **`section`** on fields matters once an item has many: each section is a part of the form that editors can close.
+- **Preview:** `previewPath` is a page that shows the collection. `itemPath` is for items with their own page, and must contain `{slug}`. Studio then also shows editors the item's **Web address**. With both, editors switch the preview between **List page** and **Item page**, and unsaved changes show on either, so handle `onCollection` on both pages. A new item's page can be chosen after its first **Save draft**. Without either, the preview opens the home page.
 - **`items`** (up to 200) are the ones the site already has. They are loaded and published once, when the collection is new. After that Hostal has the only copy, and loading the manifest again never brings back or changes an item. Keep the same items in your code as the fallback.
 
 ```ts
-import { connectLivePreview, fetchCollection, imageParts, isHostalPreview, postTags, postText } from './hostal-client'
+import { collectionItemKey, connectLivePreview, fetchCollection, imageParts, isHostalPreview, postTags, postText } from './hostal-client'
 
 // On any page
 const { items, source } = await fetchCollection(siteOrigin, 'people') // [{ id, slug, fields }]
 const people = source === 'published' ? items : builtInPeople
 const coaches = people.filter((person) => postTags(person, 'teams').includes('Coaches'))
 const { src, alt } = imageParts(postText(person, 'photo'))
+// On each person's card: data-hostal-item={collectionItemKey('people', person)}
 
 // In the browser, in the preview only
 if (isHostalPreview()) {
@@ -686,6 +691,7 @@ if (isHostalPreview()) {
 - **Reading values:** `postTags(item, name)` for a `tags` field, `postText(item, name)` for every other kind (`''` when empty, also for a field added later). Then, by kind: `imageParts` for `image`, `richTextHtml` for `richtext`, `listRows` for `rows`, `formatDate` for `date`. Values are not checked for you beyond that: only use a `url` or `file` that starts with `/` or `https://`.
 - **An item with its own page:** find it by `slug` in the list. Answer 404 when it isn't there and `source` is `published`, and 503 for `unreachable`. A new item isn't published yet, so in the preview draw an empty page and wait for `onCollection`.
 - **The preview** sends the whole collection as it would look, with the draft being edited in its place.
+- **Click to edit:** put `data-hostal-item={collectionItemKey('people', person)}` on the element that shows an item, such as its card, on every page that shows one. In the preview, clicking it opens that item's form in Studio, and Studio outlines the item being edited and scrolls to it. It needs `connectLivePreview` on the page (any options, `copySlug` or not) and does nothing for visitors. Links inside the element don't work in the preview, so mark cards, not the whole page of one item. Your built-in items have no Hostal id and stay as they are.
 - **Choosing items per page:** filter in code, by a `tags`, `choice` or `toggle` field such as "Show on the home page". Hide past events by comparing the day in code; Hostal doesn't remove them.
 - **Loading changes:** a Hostal admin loads the manifest with **Load site copy**, and collections or fields added later are picked up by themselves (section 3, step 2). Changes to a collection's fields have no draft: editors see them at once, and agents can't load them. Values of a field you remove stay in Hostal, unused, and come back with the field. A collection you take out of `collections` is hidden in Studio, but its file stays published. If you leave out `collections` altogether, nothing changes.
 - **Static sites** need a deploy hook. The plain HTML script (`hostal-copy.js`) doesn't draw collections: use the TypeScript client.
@@ -768,7 +774,7 @@ Before considering a site integration complete, verify:
 - [ ] Each photo's `alt` text comes from Hostal, and a photo of another shape still looks right.
 - [ ] Each `maxLength` is the longest text that still looks right on a phone.
 - [ ] With posts: the list, a post with a picture, a post without a cover photo and an unknown slug (404) all look right, a new post shows in Studio's preview while it is written, and publishing, unpublishing and deleting one change the live site.
-- [ ] With collections: every page that shows one follows a change to an item, the preview updates while an item is edited, a new item's own page works in the preview, an empty collection looks right, and with Hostal blocked the built-in items show.
+- [ ] With collections: every page that shows one follows a change to an item, the preview updates while an item is edited, clicking an item in a page's preview opens it in Studio, a new item's own page works in the preview, an empty collection looks right, and with Hostal blocked the built-in items show.
 - [ ] No CMS value is passed to `dangerouslySetInnerHTML` except what `richTextHtml` or `postHtml` returned, and link URLs are restricted to `/` or `https://`.
 
 **Testing before Hostal has the site (Hostal admins, or anyone with access to the Hostal repo):** run Studio from the Hostal repo on `http://localhost:8787` (its `README.md`, "Getting started"), set the site's Preview URL to the client app's local address, and allow `http://localhost:8787` as a CMS origin and in `frame-ancestors`, in local development only. If you cannot run it, at least prove the fallback path (Hostal unreachable renders every default) and say in the PR that Live Preview is untested.
