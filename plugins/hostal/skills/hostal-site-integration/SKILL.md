@@ -525,7 +525,7 @@ When a CMS site also wants editors to create or edit block-based landing pages i
 
 ## 4a. Posts: a Blog or News Editors Write
 
-Editors write posts in Studio under **Posts**: a title, formatted text (headings, bold, italic, links, lists, quotes and pictures), a cover photo and a short summary, with drafts, scheduling and publishing. Your app draws the list and each post in its own design. Use this for news, a blog or updates, where each entry needs its own page. For a few cards on one page, a `list` entry is simpler.
+Editors write posts in Studio under **Posts**: a title, formatted text (headings, bold, italic, links, lists, quotes and pictures), a cover photo and a short summary, with drafts, version history, review, scheduling and publishing. Your app draws the list and each post in its own design. Use this for news, a blog or updates, where each entry needs its own page. For a few cards on one page, a `list` entry is simpler.
 
 It takes two routes in the app, such as `/blog` and `/blog/<slug>`, and one setting in Hostal: the **Posts address** (`/blog`). Until that is set, Studio hides Posts for the site.
 
@@ -706,7 +706,7 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 - New customer: use New customer in /admin (creates the workspace, this site and the owner's login). Existing customer: use New site in /admin
 - Then: Hostal admin opens the site in /admin and pastes the URL above under Load site copy
 - Client env vars to set after the site exists: HOSTAL_SITE_ORIGIN=https://<the site's content address>.hostalservice.dev, HOSTAL_CMS_ORIGIN=https://app.hostalservice.net
-- Editors to invite (role editor): <names/emails the person gave you, or "ask the owner">
+- Editors to invite: <names/emails the person gave you, each with a role: editor (writes and publishes) or contributor (writes drafts that an editor publishes); or "ask the owner">
 - Optional: deploy hook URL <url or none>; MCP access <yes/no, scope draft_only>
 ```
 
