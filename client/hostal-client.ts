@@ -1,4 +1,4 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit 8dad307). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit ec63914). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
@@ -365,6 +365,14 @@ export async function fetchCollection(
   if (!data) return { items: [], source }
   if (!Array.isArray(data.items)) return { items: [], source: 'unreachable' }
   return { items: readItems(origin, data.items), source }
+}
+
+/**
+ * The `data-hostal-item` of the element that shows an item, such as its card. In Studio's preview,
+ * clicking that element then opens the item, and Studio scrolls to it while the item is edited.
+ */
+export function collectionItemKey(name: string, item: Pick<HostalCollectionItem, 'id'>): string {
+  return `${name}/${item.id}`
 }
 
 /** A post's own field as text, or '' when the post has none. Works on an item of a collection too. For a `tags` field, its first tag. */
@@ -906,6 +914,9 @@ export type HostalPreviewSelectMessage = {
   sectionIndex?: number
 }
 
+/** Sent when an item of a shared collection is clicked in the preview. */
+export type HostalPreviewItemMessage = { type: 'hostal-preview-select'; kind: 'collection'; name: string; id: string }
+
 /**
  * Notify the parent Hostal Studio window that an outlined element in the preview
  * was clicked so Studio can jump to and focus the corresponding field/section.
@@ -943,12 +954,83 @@ export type LivePreviewOptions = {
 }
 
 const PREVIEW_STYLE_ID = 'hostal-preview-styles'
+const ITEM_STYLE_ID = 'hostal-preview-item-styles'
+
+function addPreviewStyles(id: string, rules: string[]): void {
+  if (typeof document === 'undefined' || document.getElementById(id)) return
+  const style = document.createElement('style')
+  style.id = id
+  style.textContent = rules.join('\n')
+  document.head?.appendChild(style)
+}
+
+const COPY_ELEMENTS = '[data-copy-key], [data-copy-src]'
+/** An item Hostal has. Your built-in ones have no Hostal id, so clicking those does what it does on your site. */
+const ITEM_KEY = /^([a-z0-9]+(?:-[a-z0-9]+)*)\/([1-9]\d*)$/
+/** The last click an item answered: a page can connect to the preview more than once. */
+let answeredClick: Event | null = null
+
+/**
+ * Click-to-edit for items of shared collections, marked with `data-hostal-item`. `highlight` outlines
+ * one and scrolls to it once; `redrawn` does that again after the page drew its items anew.
+ */
+function connectItems(hasCopy: boolean) {
+  addPreviewStyles(ITEM_STYLE_ID, [
+    '[data-hostal-item] { cursor: pointer; }',
+    '[data-hostal-item]:hover { outline: 2px solid rgba(202, 138, 4, 0.7); outline-offset: 3px; }',
+    '[data-hostal-item][data-hostal-active="true"] { outline: 2px solid rgb(202, 138, 4); outline-offset: 3px; }',
+  ])
+  let active: null | string = null
+  let scrollTo = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const mark = () => {
+    for (const el of document.querySelectorAll('[data-hostal-item]')) {
+      if (active === null || el.getAttribute('data-hostal-item') !== active) {
+        el.removeAttribute('data-hostal-active')
+        continue
+      }
+      el.setAttribute('data-hostal-active', 'true')
+      // Not scrollIntoView, which can also move Studio around the preview.
+      if (scrollTo) {
+        const { height, top } = el.getBoundingClientRect()
+        window.scrollBy({ behavior: 'smooth', top: top - Math.max(0, (window.innerHeight - height) / 2) })
+      }
+      scrollTo = false
+    }
+  }
+  const onClick = (e: MouseEvent) => {
+    const el = (e.target as Element | null)?.closest('[data-hostal-item]')
+    const [, name, id] = ITEM_KEY.exec(el?.getAttribute('data-hostal-item') ?? '') ?? []
+    if (!el || !name || !id || answeredClick === e) return
+    // Site copy inside the item is the closer match.
+    const copy = hasCopy ? (e.target as Element).closest(COPY_ELEMENTS) : null
+    if (copy && el.contains(copy)) return
+    answeredClick = e
+    e.preventDefault()
+    e.stopPropagation()
+    const host = window.opener || window.parent
+    if (host && host !== window) host.postMessage({ type: 'hostal-preview-select', kind: 'collection', name, id } satisfies HostalPreviewItemMessage, '*')
+  }
+  document.addEventListener('click', onClick, true)
+  return {
+    highlight(key: null | string) {
+      scrollTo = key !== null && key !== active
+      active = key
+      mark()
+    },
+    redrawn() {
+      clearTimeout(timer)
+      timer = setTimeout(mark, 50)
+    },
+    stop() {
+      clearTimeout(timer)
+      document.removeEventListener('click', onClick, true)
+    },
+  }
+}
 
 function ensureDomPreviewStyles(): void {
-  if (typeof document === 'undefined' || document.getElementById(PREVIEW_STYLE_ID)) return
-  const style = document.createElement('style')
-  style.id = PREVIEW_STYLE_ID
-  style.textContent = [
+  addPreviewStyles(PREVIEW_STYLE_ID, [
     '[data-copy-key], [data-copy-src] {',
     '  border-radius: 4px;',
     '  cursor: pointer;',
@@ -960,8 +1042,7 @@ function ensureDomPreviewStyles(): void {
     '[data-copy-key][data-hostal-active="true"], [data-copy-src][data-hostal-active="true"] {',
     '  background-color: rgba(254, 240, 138, 0.62);',
     '}',
-  ].join('\n')
-  document.head?.appendChild(style)
+  ])
 }
 
 function findEffectiveBg(el: Element | null): string {
@@ -1048,16 +1129,23 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
       .filter(Boolean)
       .map(normalizeOrigin),
   )
+  const items = typeof document === 'undefined' ? null : connectItems(Boolean(opts.copySlug))
 
   const onMessage = (event: MessageEvent) => {
     if (!allowed.has(event.origin)) return
     const msg = event.data as {
       data?: Record<string, unknown>
+      item?: unknown
       key?: unknown
       scroll?: unknown
       type?: string
     } | null
     if (!msg || typeof msg !== 'object') return
+
+    if (msg.type === 'hostal-preview-highlight' && typeof msg.item === 'string') {
+      items?.highlight(msg.item)
+      return
+    }
 
     if (msg.type === 'hostal-preview-highlight') {
       const nextKey = typeof msg.key === 'string' ? msg.key : null
@@ -1103,6 +1191,7 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
 
     if (msg.data.kind === 'collection') {
       opts.onCollection?.({ name: str(msg.data.name), items: readItems(normalizeOrigin(opts.siteOrigin), msg.data.items) })
+      items?.redrawn()
       return
     }
 
@@ -1130,8 +1219,11 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
       }
     }
     onDocClick = (e: MouseEvent) => {
-      const target = (e.target as Element | null)?.closest('[data-copy-key], [data-copy-src]')
+      const target = (e.target as Element | null)?.closest(COPY_ELEMENTS)
       if (!target) return
+      const item = (e.target as Element).closest('[data-hostal-item]')
+      // An item of a shared collection inside this copy is the closer match (connectItems).
+      if (item && item !== target && target.contains(item) && ITEM_KEY.test(item.getAttribute('data-hostal-item') ?? '')) return
       const key = target.getAttribute('data-copy-key') || target.getAttribute('data-copy-src')
       if (!key) return
       e.preventDefault()
@@ -1164,6 +1256,7 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
   }
   return () => {
     window.removeEventListener('message', onMessage)
+    items?.stop()
     if (onDocClick && typeof document !== 'undefined') {
       document.removeEventListener('click', onDocClick, true)
     }
