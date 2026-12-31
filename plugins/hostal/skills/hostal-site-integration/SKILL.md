@@ -20,7 +20,7 @@ Connecting a site has two halves. You (the agent in the client site's repository
 | Audit the site, decide what editors may change | You (confirm the list with the person) | Client repo |
 | Write `copy-manifest.json` and wire the code (fetch, defaults, Live Preview, CSP) | You | Client repo, one PR |
 | Create the site in Hostal, set its type to **CMS** and add **Their site's URL** | Hostal admin | `app.hostalservice.net/admin` → New customer or New site |
-| Load the manifest (`copy-sync`) | Hostal admin | **Load site copy** on the site in Hostal's `/admin` |
+| Load the manifest (`copy-sync`) the first time | Hostal admin | **Load site copy** on the site in Hostal's `/admin`. New fields are added by themselves after that |
 | Invite editors, optional deploy hooks and MCP token | Hostal admin / site owner | `/admin` and Studio |
 | Check Live Preview and a real publish end to end | You and the person | Preview URL + Hostal |
 
@@ -455,6 +455,14 @@ pnpm --filter @hostal/cms copy-sync
 
 Inline JSON is also supported via `HOSTAL_COPY_MANIFEST_JSON`.
 
+**New fields are added by themselves.** When the admin loads the manifest from its `https://` address, Hostal keeps the address and reads it again every 5 minutes:
+
+- **New** pages, keys, parts of a `list` (its `fields`, `data` and `rows` fields) and post fields are added without anyone doing anything. They start with your `default`. A page with no unpublished edits is published again with them; otherwise they join its draft. Studio tells each editor what was added, using your `label`, `kind`, `section` and `help`, so write those for someone who has never seen the code.
+- **Removed or changed** fields (label, kind, settings) are never applied by themselves, because they can hide or reset words editors wrote. They are listed on the site's page in `/admin` until the admin presses **Load site copy**. A renamed `key` counts as one new field and one removed field, so don't rename keys.
+- A manifest that can't be read, or has a mistake, changes nothing.
+
+So serve the file at an address that stays the same and changes with each deploy, such as `public/copy-manifest.json`. Use the live site's address, or a staging site's if editors should see fields before the live site has them. Pasting the JSON instead works once, but new fields then have to be loaded by hand.
+
 ### Step 3: Wire fetching, defaults, and Live Preview in the client app
 
 **Environment configuration:**
@@ -567,7 +575,7 @@ if (isHostalPreview()) {
 - **`tags`** holds a list of short texts. Editors pick from `suggestions` and from what other posts use, or type a new one. `maxItems` (1 to 20) limits how many; 1 suits a series or a main category. Use `choice` when only values your code knows will work, such as a color name.
 - **In code**, use `postTags(post, 'categories')` for a `tags` field (a list) and `postText(post, 'videoUrl')` for any other kind (text, `''` when empty). They also work for a post that was published before you added the field. `toggle`, `date` and `number` values are text, as in Site copy. `richtext` goes through `richTextHtml`.
 - **`fetchPosts` leaves out `richtext` fields**, because a list can hold 200 posts. `fetchPost` has every field.
-- **Loading them:** a Hostal admin loads the manifest with **Load site copy**. Post fields have no draft: editors see them at once, and agents can't load them. Values of a field you remove stay in Hostal, unused.
+- **Loading them:** a Hostal admin loads the manifest with **Load site copy**, and fields you add later are picked up by themselves (section 3, step 2). Post fields have no draft: editors see them at once, and agents can't load them. Values of a field you remove stay in Hostal, unused.
 
 **Posts the site already has.** Put them in one JSON file, and the Hostal admin loads it under **Load posts the site already has** on the site's page in `/admin`, after the manifest. They are published right away. A post whose `slug` is already there is skipped.
 
@@ -648,7 +656,7 @@ Hostal's MCP server gives agents the setup guides without an account, and one si
 - **Endpoint:** `POST https://app.hostalservice.net/api/mcp` (JSON-RPC 2.0)
 - **Auth:** `Authorization: Bearer hst_<token>` (generated per site in Studio → Integrations → MCP & Agent Access)
 - **Scopes:** `draft_only` (default — human approval required to publish) or `can_publish`.
-- **Before changing a site's fields:** `get_copy_manifest` returns the fields the site has in Hostal now, as a manifest. Its `default`s are the current values, so don't copy them over the defaults in the repository. Edit the repository's `copy-manifest.json`, then run `check_copy_manifest` to see which fields would be added or removed. Then hand it to the Hostal admin, or load it yourself where that is allowed (next point).
+- **Before changing a site's fields:** `get_copy_manifest` returns the fields the site has in Hostal now, as a manifest. Its `default`s are the current values, so don't copy them over the defaults in the repository. Edit the repository's `copy-manifest.json`, then run `check_copy_manifest` to see which fields would be added or removed. If the admin loaded the manifest from its address, new fields appear by themselves within a few minutes of your deploy. Removed or changed fields go to the Hostal admin, or load them yourself where that is allowed (next point).
 - **Changing a site's fields:** `propose_copy_manifest` loads a manifest as drafts, new pages included. It works only on sites where a Hostal admin has turned on **Let AI agents change this site's fields**; `check_copy_manifest` answers `canPropose: true` there. Send every page. On a page you send, a field you leave out is removed, so confirm removals with the person first. Pages you leave out stay as they are, and words editors wrote in fields that stay are kept. Merge and deploy the code that reads a new field before anyone publishes the draft. A `can_publish` token can publish it with `publish_document`; ask the person first.
 - **Content tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, and the media library: `list_media`, `view_photo`, `update_media`. In a copy set, a `color` is `#RRGGBB`, a `choice` one of its options' values, a `toggle` `true` or `false`, an `image` is an address that can end in `#alt=` and an encoded description, and a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. `propose_post_draft` sets a post's title, excerpt and your own post fields (`fields`), not its text. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`. **Media:** `list_media` lists the library's photos and PDFs with their folders and descriptions (`needsDescription: true` for only the photos nobody has described, `folder` for one folder, 100 files to a page). `view_photo` returns the picture itself; look at it before you write about it. `update_media` saves descriptions and folders for up to 50 files at a time and makes folders that don't exist yet. It saves right away, not as a draft, so ask before replacing a description somebody wrote. Moving a file never changes its address. A photo already placed in Site copy keeps the description it has there: change that one with `propose_copy_set_draft`. A post picks up the new one when it is published again.
 
@@ -694,7 +702,7 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 - Their site's URL (Preview URL): <https://staging.example.com>
 - Posts address: <the path of the app's posts page, such as /blog, or "no posts"> (Hostal admin: under Posts on the site's page in /admin)
 - Posts to load: <address of the posts file, the file itself, or "none"> (Hostal admin: under Posts, Load posts the site already has, after the copy manifest)
-- Copy manifest URL for copy-sync: <https:// raw URL of copy-manifest.json on the merged branch or staging site>
+- Copy manifest URL for copy-sync: <https:// address that always serves the latest copy-manifest.json, best from the site itself; Hostal keeps reading it for new fields>
 - New customer: use New customer in /admin (creates the workspace, this site and the owner's login). Existing customer: use New site in /admin
 - Then: Hostal admin opens the site in /admin and pastes the URL above under Load site copy
 - Client env vars to set after the site exists: HOSTAL_SITE_ORIGIN=https://<the site's content address>.hostalservice.dev, HOSTAL_CMS_ORIGIN=https://app.hostalservice.net
@@ -702,4 +710,4 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 - Optional: deploy hook URL <url or none>; MCP access <yes/no, scope draft_only>
 ```
 
-Whenever the manifest changes later (new keys, removed keys), the admin loads it again with **Load site copy**, or you do with `propose_copy_manifest` where the site allows it (section 7). Either way it keeps every value editors already wrote and saves changed fields as a draft for someone to publish.
+When the manifest changes later, new fields are added by themselves (section 3, step 2). For removed or changed ones the admin presses **Load site copy** again, or you use `propose_copy_manifest` where the site allows it (section 7). Either way every value editors already wrote is kept, and changed fields are saved as a draft for someone to publish.
