@@ -1,4 +1,4 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit 21d3534). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit 6cbe71b). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
@@ -327,16 +327,27 @@ export type HostalCollectionItem = {
   fields: Record<string, string | string[]>
   /** Never changes, whatever editors do to the item. */
   id: string
+  /**
+   * What an editor or agent set for the item's own page, where the collection has an `itemPath` and
+   * the site has SEO settings on. Missing when nothing is set. Spread `copySeoOverrides(item.seo)` over your own tags.
+   */
+  seo?: HostalCopySeo
   /** For an item's own address, such as /events/<slug>. */
   slug: string
 }
 
 export type HostalCollection = { items: HostalCollectionItem[]; name: string }
 
+function readSeo(origin: string, raw: Record<string, unknown>): HostalCopySeo {
+  const image = str(raw.image)
+  return { title: str(raw.title), description: str(raw.description), image: image && resolveMediaUrl(origin, image), noIndex: raw.noIndex === true }
+}
+
 function readItems(origin: string, raw: unknown): HostalCollectionItem[] {
   return (Array.isArray(raw) ? raw : []).filter(isRecord).map((item) => ({
     id: str(item.id),
     slug: str(item.slug),
+    ...(isRecord(item.seo) ? { seo: readSeo(origin, item.seo) } : {}),
     fields: Object.fromEntries(
       Object.entries(isRecord(item.fields) ? item.fields : {}).flatMap(([name, value]): [string, string | string[]][] =>
         typeof value === 'string'
