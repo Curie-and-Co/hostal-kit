@@ -1,6 +1,6 @@
 ---
 name: hostal-site-integration
-description: Reconfigure or build a website to integrate with The Hostal Service (Hostal CMS + Cloudflare edge). Use when onboarding an existing site (React, Next.js, Astro, Vite, static HTML, Cloudflare Workers) to Hostal as a CMS site, wiring Site copy (`copy-sets`), making colors, choices and repeating items (from the site's own data or added by editors) editable, adding CMS-managed landing pages (`/_data/<slug>.json`), showing posts (a blog or news) that editors write in Hostal, enabling Live Preview (`?hostalPreview=1`), configuring deploy hooks, hybrid `fallbackOrigin`, or site-scoped MCP access.
+description: Reconfigure or build a website to integrate with The Hostal Service (Hostal CMS + Cloudflare edge). Use when onboarding an existing site (React, Next.js, Astro, Vite, static HTML, Cloudflare Workers) to Hostal as a CMS site, wiring Site copy (`copy-sets`), making colors, choices and repeating items (from the site's own data or added by editors) editable, adding CMS-managed landing pages (`/_data/<slug>.json`), showing posts (a blog or news) that editors write in Hostal, sharing one list (people, FAQs, events, locations) between pages with collections, enabling Live Preview (`?hostalPreview=1`), configuring deploy hooks, hybrid `fallbackOrigin`, or site-scoped MCP access.
 ---
 
 # Hostal Site Integration Skill
@@ -47,7 +47,7 @@ Pick the mode that matches how the site is hosted:
 | **C. Static site + Deploy hooks** | `content` | Static Astro/Next/Vite site hosted on Cloudflare Pages, Vercel, Netlify, or GitHub Pages that reads Hostal JSON at **build time**. | Fetches `/_data/copy/<slug>.json` and `/_data/<slug>.json` during build; registers a deploy hook URL in Hostal Sites so publishes trigger rebuilds. |
 | **D. Hybrid (`fallbackOrigin`)** | `pages` | Marketing pages hosted on Hostal's Cloudflare edge, while unmatched/dynamic routes (e.g. `/shop/*`, `/api/*`) reverse-proxy to an external app. | Platform admin sets `fallbackOrigin` (pure `https://` origin, no path) on the Site. |
 
-A single CMS site commonly combines **A + B** (locked `copy-sets` for core app pages + `pages` for new campaign landing pages). Any CMS site can also have **posts**, such as a blog or news, that editors write in Hostal (section 4a).
+A single CMS site commonly combines **A + B** (locked `copy-sets` for core app pages + `pages` for new campaign landing pages). Any CMS site can also have **posts**, such as a blog or news, that editors write in Hostal (section 4a), and **collections**: lists such as people or events that several pages share (section 4b).
 
 ### 1a. Recon the client repository first
 
@@ -55,6 +55,7 @@ Answer these before writing code, and put the answers in your PR description:
 - **Framework and rendering:** SPA (Vite/CRA), SSR (Next.js, Remix, Astro server), static build (Astro/Next export), or plain HTML. This decides where the fetch runs (section 3, step 3).
 - **Hosting and headers:** where responses get their headers (Cloudflare Worker, `_headers` file, `next.config` headers, Vercel/Netlify config, nginx). This is where `frame-ancestors` goes. Look for an existing CSP and any `X-Frame-Options`.
 - **Repeating blocks:** which parts of the page repeat one card per item, and where the items come from (an API, a data file). Each one can be a `list` entry (section 3), so editors change the cards' design while the data stays yours.
+- **Lists several pages share:** people, FAQs, events, locations or testimonials that show in more than one place. Make each a collection (section 4b).
 - **Where copy lives today:** inline JSX strings, a content/data folder, i18n files, a headless CMS, WordPress. Reuse an existing content file as the defaults source when there is one.
 - **Staging / preview address:** an `https://` origin Live Preview can open (becomes the site's **Preview URL**). Branch preview URLs change per branch, so prefer a stable staging address.
 - **Repo rules:** read `CLAUDE.md` / `AGENTS.md` / `CONTRIBUTING.md`. Some repos forbid touching worker, headers, or package files without the owner's OK. If the CSP lives in a protected file, make the change in a separate clearly-marked commit and call it out in the PR rather than skipping it.
@@ -73,6 +74,7 @@ Every published asset is served from the site's Hostal origin (`https://<subdoma
 | **Other page** | `/_data/<slug>.json` | `PageData` |
 | **List of posts** (CMS sites) | `/_data/lists/posts.json` | `{ "kind": "posts", "posts": [{ "slug", "title", "date", "excerpt", "image", "imageAlt" }] }`, newest first, at most 200. Not there until the first post is published |
 | **Post** | `/_data/posts/<slug>.json` | `PageData` (`kind: "post"`, `date`, `blocks[]`), and on CMS sites `slug`, `excerpt`, `image` and `imageAlt` |
+| **Shared collection** (CMS sites) | `/_data/lists/<name>.json` | `{ "kind": "collection", "name": "<name>", "path": "/lists/<name>", "items": [{ "id", "slug", "fields": { "<field>": "<value>" } }] }`, in the order to show them. An empty value is `""`, or `[]` for `tags`, whose value is a list of texts. There as soon as the collection and the manifest's own `items` for it are loaded, even with no items |
 | **Uploaded media** | `/_media/<encoded-filename>` | Binary asset; image copy entries return `/_media/<filename>` when uploaded media is set |
 
 **Critical resilience rule:** Always keep built-in defaults in the client app and catch fetch errors silently. If Hostal has not published a document yet or is unreachable, the site must render its built-in defaults without crashing or showing a blank screen.
@@ -457,7 +459,7 @@ Inline JSON is also supported via `HOSTAL_COPY_MANIFEST_JSON`.
 
 **New fields are added by themselves.** When the admin loads the manifest from its `https://` address, Hostal keeps the address and reads it again every 5 minutes:
 
-- **New** pages, keys, parts of a `list` (its `fields`, `data` and `rows` fields) and post fields are added without anyone doing anything. They start with your `default`. A page with no unpublished edits is published again with them; otherwise they join its draft. Studio tells each editor what was added, using your `label`, `kind`, `section` and `help`, so write those for someone who has never seen the code.
+- **New** pages, keys, parts of a `list` (its `fields`, `data` and `rows` fields), post fields, collections and collection fields are added without anyone doing anything. They start with your `default`. A page with no unpublished edits is published again with them; otherwise they join its draft. A new collection brings its `items`, 10 at each check, and its file is published once they are all in, so keep showing your built-in items until then. Studio tells each editor what was added, using your `label`, `kind`, `section` and `help`, so write those for someone who has never seen the code.
 - **Removed or changed** fields (label, kind, settings) are never applied by themselves, because they can hide or reset words editors wrote. They are listed on the site's page in `/admin` until the admin presses **Load site copy**. A renamed `key` counts as one new field and one removed field, so don't rename keys.
 - A manifest that can't be read, or has a mistake, changes nothing.
 
@@ -477,7 +479,7 @@ mkdir -p src/hostal
 curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/client/hostal-client.ts > src/hostal/client.ts
 ```
 
-It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `fetchPosts` / `fetchPost` / `postHtml` (posts, section 4a), `resolveMediaUrl`, `parseRichText` / `richTextHtml` (formatted text), `formatDate` (dates), `imageParts` (a photo's address and description), `resolveList` / `listItemKey` / `sendPreviewList` / `listRows` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`, plus `data-copy-rich` for formatted text and `data-copy-date` for dates), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onPost, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
+It gives you `fetchCopy(siteOrigin, slug, defaults)` (never throws; returns `{ copy, source: 'published' | 'fallback' }` and resolves `/_media/` paths), `fetchPage`, `fetchPosts` / `fetchPost` / `postHtml` (posts, section 4a), `fetchCollection` (shared collections, section 4b), `resolveMediaUrl`, `parseRichText` / `richTextHtml` (formatted text), `formatDate` (dates), `imageParts` (a photo's address and description), `resolveList` / `listItemKey` / `sendPreviewList` / `listRows` (repeating items), `seoHeadTags` / `copySeoOverrides` (SEO tags, section 7), `isHostalPreview()`, `applyCopyToDom` (plain HTML with `data-copy-key` / `data-copy-href` / `data-copy-src`, plus `data-copy-rich` for formatted text and `data-copy-date` for dates), and `connectLivePreview({ siteOrigin, cmsOrigins, copySlug, defaults, onCopy, onPage, onPost, onCollection, onHighlight })` (pass the same `defaults` as to `fetchCopy`, so a field left blank shows the built-in text in the preview too), which does the handshake, origin check and click-to-edit for you and returns a cleanup function. (`notifyPreviewSelect` sends a click to Studio by hand, for custom widgets that `copySlug` can't reach.) For plain HTML sites, `examples/custom-site/public/hostal-copy.js` is a drop-in script.
 
 If you cannot download it, implement the same behavior from the rules below.
 
@@ -603,6 +605,93 @@ if (isHostalPreview()) {
 
 ---
 
+## 4b. Shared collections: one list, many pages
+
+A **collection** is a list your whole site shares: people, FAQs, events, locations, testimonials. Editors keep it in one place in Studio, under its own name in the menu, and every page that shows it changes with it. Each item has its own drafts, version history, review, scheduling and publishing. Your code decides which items each page shows and how they look.
+
+| Use | When |
+| --- | --- |
+| A collection | The same items show on more than one page, each needs its own photo, date or longer text, or the list grows over time |
+| A `list` entry (section 3) | A few cards that belong to one page, or cards whose facts come from your own data |
+| Posts (section 4a) | Dated articles with a full formatted text, each with its own page |
+
+List collections in the manifest under `collections`. A site that takes only collections from Hostal can leave `pages` out.
+
+```json
+{
+  "pages": [],
+  "collections": [
+    {
+      "name": "people",
+      "label": "People",
+      "itemLabel": "person",
+      "help": "Shown on About and on every class page.",
+      "titleField": "name",
+      "previewPath": "/about",
+      "fields": [
+        { "name": "name", "label": "Name", "kind": "text", "maxLength": 60 },
+        { "name": "role", "label": "Role", "kind": "text" },
+        { "name": "photo", "label": "Photo", "kind": "image" },
+        { "name": "teams", "label": "Teams", "kind": "tags", "suggestions": ["Coaches", "Office"] },
+        { "name": "bio", "label": "About", "kind": "richtext" }
+      ],
+      "items": [
+        { "slug": "jane-doe", "fields": { "name": "Jane Doe", "role": "Head coach", "photo": "/images/jane.jpg", "teams": ["Coaches"] } }
+      ]
+    },
+    {
+      "name": "events",
+      "label": "Events",
+      "itemLabel": "event",
+      "itemPath": "/events/{slug}",
+      "sort": { "field": "day", "direction": "asc" },
+      "fields": [
+        { "name": "title", "label": "Title", "kind": "text" },
+        { "name": "day", "label": "Day", "kind": "date" }
+      ]
+    }
+  ]
+}
+```
+
+- **`name`** (lowercase letters, digits and dashes) and **`label`** are required. `name` is the published address, so never change it: a new name is a new, empty collection. `posts` is taken. Up to 30 collections.
+- **`fields`** work like post fields (up to 40; `name`, `label`, `kind`, `help`, `section` and the kind's own settings), with three more kinds: `image`, `file` and `rows` (a short list inside an item, with the settings it has inside a `list`).
+- **`titleField`** is the `text` field that names an item in Studio. Every item must have it to be published. Without it, the first `text` field is used.
+- **`itemLabel`** is what one item is called: Studio's button then says **Add person**.
+- **Order:** editors move items up and down by hand. With `sort` (a `text`, `date` or `number` field, `asc` or `desc`), the list sorts itself and items without a value come last.
+- **`maxItems`** limits how many there can be, up to 500.
+- **Preview:** `previewPath` is a page that shows the collection. `itemPath` is for items with their own page, and must contain `{slug}`. Studio then also shows editors the item's **Web address**. Without either, the preview opens the home page.
+- **`items`** (up to 200) are the ones the site already has. They are loaded and published once, when the collection is new. After that Hostal has the only copy, and loading the manifest again never brings back or changes an item. Keep the same items in your code as the fallback.
+
+```ts
+import { connectLivePreview, fetchCollection, imageParts, isHostalPreview, postTags, postText } from './hostal-client'
+
+// On any page
+const { items, source } = await fetchCollection(siteOrigin, 'people') // [{ id, slug, fields }]
+const people = source === 'published' ? items : builtInPeople
+const coaches = people.filter((person) => postTags(person, 'teams').includes('Coaches'))
+const { src, alt } = imageParts(postText(person, 'photo'))
+
+// In the browser, in the preview only
+if (isHostalPreview()) {
+  const stop = connectLivePreview({
+    siteOrigin,
+    cmsOrigins,
+    onCollection: ({ name, items }) => { if (name === 'people') show(items) },
+  })
+}
+```
+
+- **`source`** is `published`, `missing` or `unreachable`; the function never throws. Show the built-in items only for the last two. `published` with no items means editors took them all down, so hide the section or say there is nothing yet. A static build must stop on `unreachable`.
+- **Reading values:** `postTags(item, name)` for a `tags` field, `postText(item, name)` for every other kind (`''` when empty, also for a field added later). Then, by kind: `imageParts` for `image`, `richTextHtml` for `richtext`, `listRows` for `rows`, `formatDate` for `date`. Values are not checked for you beyond that: only use a `url` or `file` that starts with `/` or `https://`.
+- **An item with its own page:** find it by `slug` in the list. Answer 404 when it isn't there and `source` is `published`, and 503 for `unreachable`. A new item isn't published yet, so in the preview draw an empty page and wait for `onCollection`.
+- **The preview** sends the whole collection as it would look, with the draft being edited in its place.
+- **Choosing items per page:** filter in code, by a `tags`, `choice` or `toggle` field such as "Show on the home page". Hide past events by comparing the day in code; Hostal doesn't remove them.
+- **Loading changes:** a Hostal admin loads the manifest with **Load site copy**, and collections or fields added later are picked up by themselves (section 3, step 2). Changes to a collection's fields have no draft: editors see them at once, and agents can't load them. Values of a field you remove stay in Hostal, unused, and come back with the field. A collection you take out of `collections` is hidden in Studio, but its file stays published. If you leave out `collections` altogether, nothing changes.
+- **Static sites** need a deploy hook. The plain HTML script (`hostal-copy.js`) doesn't draw collections: use the TypeScript client.
+
+---
+
 ## 5. Security & Headers Required on the Client App
 
 1. **Allow Hostal to frame preview routes:**
@@ -658,7 +747,7 @@ Hostal's MCP server gives agents the setup guides without an account, and one si
 - **Scopes:** `draft_only` (default — human approval required to publish) or `can_publish`.
 - **Before changing a site's fields:** `get_copy_manifest` returns the fields the site has in Hostal now, as a manifest. Its `default`s are the current values, so don't copy them over the defaults in the repository. Edit the repository's `copy-manifest.json`, then run `check_copy_manifest` to see which fields would be added or removed. If the admin loaded the manifest from its address, new fields appear by themselves within a few minutes of your deploy. Removed or changed fields go to the Hostal admin, or load them yourself where that is allowed (next point).
 - **Changing a site's fields:** `propose_copy_manifest` loads a manifest as drafts, new pages included. It works only on sites where a Hostal admin has turned on **Let AI agents change this site's fields**; `check_copy_manifest` answers `canPropose: true` there. Send every page. On a page you send, a field you leave out is removed, so confirm removals with the person first. Pages you leave out stay as they are, and words editors wrote in fields that stay are kept. Merge and deploy the code that reads a new field before anyone publishes the draft. A `can_publish` token can publish it with `publish_document`; ask the person first.
-- **Content tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, and the media library: `list_media`, `view_photo`, `update_media`. In a copy set, a `color` is `#RRGGBB`, a `choice` one of its options' values, a `toggle` `true` or `false`, an `image` is an address that can end in `#alt=` and an encoded description, and a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. `propose_post_draft` sets a post's title, excerpt and your own post fields (`fields`), not its text. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`. **Media:** `list_media` lists the library's photos and PDFs with their folders and descriptions (`needsDescription: true` for only the photos nobody has described, `folder` for one folder, 100 files to a page). `view_photo` returns the picture itself; look at it before you write about it. `update_media` saves descriptions and folders for up to 50 files at a time and makes folders that don't exist yet. It saves right away, not as a draft, so ask before replacing a description somebody wrote. Moving a file never changes its address. A photo already placed in Site copy keeps the description it has there: change that one with `propose_copy_set_draft`. A post picks up the new one when it is published again.
+- **Content tools:** `list_pages`, `get_copy_set`, `propose_copy_set_draft`, `get_page`, `propose_page_draft`, `list_posts`, `propose_post_draft`, `list_collections`, `list_collection_items`, `propose_collection_item_draft`, `check_publish_impact`, `publish_document`, plus SEO: `get_seo`, `update_seo`, `update_site_seo`, and the media library: `list_media`, `view_photo`, `update_media`. In a copy set, a `color` is `#RRGGBB`, a `choice` one of its options' values, a `toggle` `true` or `false`, an `image` is an address that can end in `#alt=` and an encoded description, and a `list` entry's value is the JSON from section 3: read it with `get_copy_set`, change only what was asked, and send the whole value back. `propose_post_draft` sets a post's title, excerpt and your own post fields (`fields`), not its text. `propose_collection_item_draft` adds an item to a shared collection or changes one; publish it with collection `collection-entries`. SEO settings are **off by default for Content-only sites** (the site's own code usually owns its tags): until the owner turns on *Search & sharing → Manage SEO in Hostal*, `get_seo` reports `enabled: false`, the SEO write tools refuse, and copy sets publish an empty `seo`. **Media:** `list_media` lists the library's photos and PDFs with their folders and descriptions (`needsDescription: true` for only the photos nobody has described, `folder` for one folder, 100 files to a page). `view_photo` returns the picture itself; look at it before you write about it. `update_media` saves descriptions and folders for up to 50 files at a time and makes folders that don't exist yet. It saves right away, not as a draft, so ask before replacing a description somebody wrote. Moving a file never changes its address. A photo already placed in Site copy keeps the description it has there: change that one with `propose_copy_set_draft`. A post picks up the new one when it is published again.
 
 
 **SEO on a site with its own app.** Copy sets publish an `seo` object (`title`, `description`, `image`, `noIndex`) in `/_data/copy/<slug>.json` with only what an editor or agent set; empty values mean "keep the app's own tag". With `@hostal/client`: `const { copy, seo } = await fetchCopy(...)`, then `seoHeadTags({ ...yourDefaults, ...copySeoOverrides(seo) })` in the server-rendered `<head>`. Full pages publish a complete `seo` object (smart defaults filled in) that `seoHeadTags(page.seo)` renders as is.
@@ -679,6 +768,7 @@ Before considering a site integration complete, verify:
 - [ ] Each photo's `alt` text comes from Hostal, and a photo of another shape still looks right.
 - [ ] Each `maxLength` is the longest text that still looks right on a phone.
 - [ ] With posts: the list, a post with a picture, a post without a cover photo and an unknown slug (404) all look right, a new post shows in Studio's preview while it is written, and publishing, unpublishing and deleting one change the live site.
+- [ ] With collections: every page that shows one follows a change to an item, the preview updates while an item is edited, a new item's own page works in the preview, an empty collection looks right, and with Hostal blocked the built-in items show.
 - [ ] No CMS value is passed to `dangerouslySetInnerHTML` except what `richTextHtml` or `postHtml` returned, and link URLs are restricted to `/` or `https://`.
 
 **Testing before Hostal has the site (Hostal admins, or anyone with access to the Hostal repo):** run Studio from the Hostal repo on `http://localhost:8787` (its `README.md`, "Getting started"), set the site's Preview URL to the client app's local address, and allow `http://localhost:8787` as a CMS origin and in `frame-ancestors`, in local development only. If you cannot run it, at least prove the fallback path (Hostal unreachable renders every default) and say in the PR that Live Preview is untested.
@@ -702,6 +792,7 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 - Their site's URL (Preview URL): <https://staging.example.com>
 - Posts address: <the path of the app's posts page, such as /blog, or "no posts"> (Hostal admin: under Posts on the site's page in /admin)
 - Posts to load: <address of the posts file, the file itself, or "none"> (Hostal admin: under Posts, Load posts the site already has, after the copy manifest)
+- Collections: <each name, the pages that show it and how many items it brings, or "none"> (loaded with the copy manifest)
 - Copy manifest URL for copy-sync: <https:// address that always serves the latest copy-manifest.json, best from the site itself; Hostal keeps reading it for new fields>
 - New customer: use New customer in /admin (creates the workspace, this site and the owner's login). Existing customer: use New site in /admin
 - Then: Hostal admin opens the site in /admin and pastes the URL above under Load site copy
@@ -710,4 +801,4 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 - Optional: deploy hook URL <url or none>; MCP access <yes/no, scope draft_only>
 ```
 
-When the manifest changes later, new fields are added by themselves (section 3, step 2). For removed or changed ones the admin presses **Load site copy** again, or you use `propose_copy_manifest` where the site allows it (section 7). Either way every value editors already wrote is kept, and changed fields are saved as a draft for someone to publish.
+When the manifest changes later, new fields are added by themselves (section 3, step 2). For removed or changed ones the admin presses **Load site copy** again, or you use `propose_copy_manifest` where the site allows it (section 7). Either way every value editors already wrote is kept, and changed fields are saved as a draft for someone to publish. Fields of posts and collections have no draft, and only the admin can load changes to those.
