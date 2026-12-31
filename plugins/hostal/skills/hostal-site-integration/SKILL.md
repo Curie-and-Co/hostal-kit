@@ -867,7 +867,7 @@ Open one PR in the client repo. Besides the repo's own PR rules, include:
 - New customer: use New customer in /admin (creates the workspace, this site and the owner's login). Existing customer: use New site in /admin
 - Then: Hostal admin opens the site in /admin and pastes the URL above under Load site copy
 - Client env vars to set after the site exists: HOSTAL_SITE_ORIGIN=https://<the site's content address>.hostalservice.dev, HOSTAL_CMS_ORIGIN=https://app.hostalservice.net
-- Editors to invite: <names/emails the person gave you, each with a role: editor (writes and publishes) or contributor (writes drafts that an editor publishes); or "ask the owner">
+- Editors to invite: <names/emails the person gave you, each with a role: editor (writes and publishes) or contributor (writes drafts that an editor publishes); or "ask the owner"> (the site's owner invites them in Studio, under Editors, and sees what it costs first)
 - Optional: deploy hook URL <url or none>; MCP access <yes/no, scope draft_only>
 ```
 
