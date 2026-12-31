@@ -1,4 +1,4 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit 6cbe71b). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit 7f78a15). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
@@ -874,9 +874,38 @@ export function sendPreviewList(
   }
 }
 
+const PREVIEW_PARAM = 'hostalPreview'
+
+/** Studio around this page, or the window that opened it. Null for a visitor's own tab. */
+const previewHost = (): Window | null => {
+  const host = window.opener || window.parent
+  return host && host !== window ? (host as Window) : null
+}
+
+/**
+ * True in Studio's preview, which opens pages with `?hostalPreview=1`. Without an argument it also
+ * stays true on the next pages of the same preview, when the site's own links leave that out.
+ */
 export function isHostalPreview(search?: string): boolean {
-  const q = search ?? (typeof window !== 'undefined' ? window.location.search : '')
-  return new URLSearchParams(q).get('hostalPreview') === '1'
+  if (search === undefined && typeof window === 'undefined') return false
+  const asked = new URLSearchParams(search ?? window.location.search).get(PREVIEW_PARAM) === '1'
+  if (search !== undefined || !previewHost()) return asked
+  try {
+    if (asked) window.sessionStorage.setItem(PREVIEW_PARAM, '1')
+    return asked || window.sessionStorage.getItem(PREVIEW_PARAM) === '1'
+  } catch {
+    return asked // the browser keeps nothing for framed pages
+  }
+}
+
+/** Links to the site's other pages keep the preview on. */
+function keepPreviewOn(e: MouseEvent): void {
+  const link = (e.target as Element | null)?.closest<HTMLAnchorElement>('a[href]')
+  if (!link || e.defaultPrevented || link.target === '_blank' || link.hasAttribute('download')) return
+  const url = new URL(link.href, window.location.href)
+  if (url.origin !== window.location.origin || url.searchParams.has(PREVIEW_PARAM)) return
+  url.searchParams.set(PREVIEW_PARAM, '1')
+  link.href = url.toString()
 }
 
 /** What elements said before any copy was applied, for a field an editor leaves blank. */
@@ -1283,14 +1312,15 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
     document.addEventListener('mouseout', onDocMouseOut, true)
   }
 
+  // After the listeners above: a click they answer goes nowhere.
+  if (typeof document !== 'undefined') document.addEventListener('click', keepPreviewOn, true)
   window.addEventListener('message', onMessage)
-  const hostWindow = window.opener || window.parent
-  if (hostWindow && hostWindow !== window) {
-    hostWindow.postMessage({ type: 'payload-live-preview', ready: true }, '*')
-  }
+  // The path tells Studio when somebody followed a link to another page.
+  previewHost()?.postMessage({ type: 'payload-live-preview', ready: true, path: window.location.pathname }, '*')
   return () => {
     window.removeEventListener('message', onMessage)
     items?.stop()
+    if (typeof document !== 'undefined') document.removeEventListener('click', keepPreviewOn, true)
     if (onDocClick && typeof document !== 'undefined') {
       document.removeEventListener('click', onDocClick, true)
     }
