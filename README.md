@@ -27,7 +27,7 @@ The skill is a plain `SKILL.md` at `plugins/hostal/skills/hostal-site-integratio
 
 ## The client
 
-`client/hostal-client.ts` is one TypeScript file with no dependencies. It fetches published copy, pages, posts and shared collections, fills repeating items from your own data and from the ones editors add, renders SEO tags, and handles Live Preview. Copy it into your site (for example `src/hostal/client.ts`) and keep the header line that says which version it is:
+`client/hostal-client.ts` is one TypeScript file with no dependencies. It fetches published copy, pages, posts and shared collections, shows the items of a collection that editors chose for a page, fills repeating items from your own data and from the ones editors add, renders SEO tags, and handles Live Preview. Copy it into your site (for example `src/hostal/client.ts`) and keep the header line that says which version it is:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/Curie-and-Co/hostal-kit/main/client/hostal-client.ts -o src/hostal/client.ts
