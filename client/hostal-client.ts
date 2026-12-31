@@ -1,9 +1,9 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit 1225fdc). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit 5e126db). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
  * Works in:
- *   - Build-time / SSR (Astro, Next.js, Cloudflare Workers, Node): `fetchCopy`, `fetchPage`, `fetchPosts`, `fetchPost`, `resolveMediaUrl`
+ *   - Build-time / SSR (Astro, Next.js, Cloudflare Workers, Node): `fetchCopy`, `fetchPage`, `fetchPosts`, `fetchPost`, `fetchCollection`, `resolveMediaUrl`
  *   - Browser Live Preview: `connectLivePreview`, `applyCopyToDom`, `isHostalPreview`
  */
 
@@ -318,7 +318,56 @@ export async function fetchPost(
   return { post: readPost(origin, { ...data, slug }), source }
 }
 
-/** A post's own field as text, or '' when the post has none. For a `tags` field, its first tag. */
+/** One item of a shared collection: a person, a question, an event. */
+export type HostalCollectionItem = {
+  /**
+   * The values by field name: a list of texts for `tags`, text for every other kind. Read them with
+   * `postText` and `postTags`, then `imageParts`, `richTextHtml`, `listRows` or `formatDate` by kind.
+   */
+  fields: Record<string, string | string[]>
+  /** Never changes, whatever editors do to the item. */
+  id: string
+  /** For an item's own address, such as /events/<slug>. */
+  slug: string
+}
+
+export type HostalCollection = { items: HostalCollectionItem[]; name: string }
+
+function readItems(origin: string, raw: unknown): HostalCollectionItem[] {
+  return (Array.isArray(raw) ? raw : []).filter(isRecord).map((item) => ({
+    id: str(item.id),
+    slug: str(item.slug),
+    fields: Object.fromEntries(
+      Object.entries(isRecord(item.fields) ? item.fields : {}).flatMap(([name, value]): [string, string | string[]][] =>
+        typeof value === 'string'
+          ? [[name, value.startsWith('/_media/') ? resolveMediaUrl(origin, value) : value]]
+          : Array.isArray(value)
+            ? [[name, value.filter((tag): tag is string => typeof tag === 'string')]]
+            : [],
+      ),
+    ),
+  }))
+}
+
+/**
+ * The published items of a shared collection (`collections` in your manifest), in the order the
+ * site should show them. Any page can use it. Never throws. `published` with no items means editors
+ * took them all down; show your built-in list only for `missing` and `unreachable`.
+ */
+export async function fetchCollection(
+  siteOrigin: string,
+  name: string,
+  opts: FetchOptions = {},
+): Promise<{ items: HostalCollectionItem[]; source: HostalPostSource }> {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) return { items: [], source: 'missing' }
+  const origin = normalizeOrigin(siteOrigin)
+  const { data, source } = await fetchData<{ items?: unknown }>(`${origin}/_data/lists/${name}.json`, opts)
+  if (!data) return { items: [], source }
+  if (!Array.isArray(data.items)) return { items: [], source: 'unreachable' }
+  return { items: readItems(origin, data.items), source }
+}
+
+/** A post's own field as text, or '' when the post has none. Works on an item of a collection too. For a `tags` field, its first tag. */
 export function postText(post: Pick<HostalPostSummary, 'fields'>, name: string): string {
   const value = Object.prototype.hasOwnProperty.call(post.fields, name) ? post.fields[name] : ''
   return str(Array.isArray(value) ? value[0] : value)
@@ -880,6 +929,8 @@ export type LivePreviewOptions = {
   onPage?: (page: HostalPagePayload) => void
   /** Called whenever a post's draft changes, on the page that shows one post. */
   onPost?: (post: HostalPost) => void
+  /** Called whenever an item of a shared collection changes, with the whole collection as it would look. */
+  onCollection?: (collection: HostalCollection) => void
   /** Called when Studio asks to highlight or clear a key in the preview. */
   onHighlight?: (key: string | null, opts: { scroll: boolean }) => void
   /**
@@ -986,7 +1037,7 @@ function setDomActiveKey(key: string | null, scroll: boolean): Element | null {
 
 /**
  * Connects a page opened with `?hostalPreview=1` to Payload's Live Preview postMessage
- * stream, supporting Site copy (`copy-sets`), Landing pages (`pages`) and posts.
+ * stream, supporting Site copy (`copy-sets`), Landing pages (`pages`), posts and shared collections.
  * Returns a cleanup function that removes the message and click listeners.
  */
 export function connectLivePreview(opts: LivePreviewOptions): () => void {
@@ -1047,6 +1098,11 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
 
     if (msg.data.kind === 'post') {
       opts.onPost?.(readPost(normalizeOrigin(opts.siteOrigin), msg.data as Partial<HostalPost>))
+      return
+    }
+
+    if (msg.data.kind === 'collection') {
+      opts.onCollection?.({ name: str(msg.data.name), items: readItems(normalizeOrigin(opts.siteOrigin), msg.data.items) })
       return
     }
 
