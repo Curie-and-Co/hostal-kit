@@ -1,4 +1,4 @@
-// @hostal/client from Curie-and-Co/hostal-kit (source commit ec63914). Keep this line when you copy the file.
+// @hostal/client from Curie-and-Co/hostal-kit (source commit a78b4e9). Keep this line when you copy the file.
 /**
  * @hostal/client — Zero-dependency SDK for Use Case 1 external client sites (e.g. metfix.org).
  *
@@ -365,6 +365,28 @@ export async function fetchCollection(
   if (!data) return { items: [], source }
   if (!Array.isArray(data.items)) return { items: [], source: 'unreachable' }
   return { items: readItems(origin, data.items), source }
+}
+
+/**
+ * The items an editor chose for one place on the site, in their order: `value` is the text of an
+ * `items` entry of your copy, and `items` the whole collection. With nothing chosen, or when none of
+ * the chosen ones is published, you get `otherwise`: what your own code shows there. Without it, all
+ * of `items`. Never throws.
+ */
+export function pickItems(
+  items: HostalCollectionItem[],
+  value: null | string | undefined,
+  otherwise: HostalCollectionItem[] = items,
+): HostalCollectionItem[] {
+  let ids: unknown = []
+  try {
+    ids = value ? JSON.parse(value) : []
+  } catch {
+    // An unreadable choice counts as none.
+  }
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const picked = (Array.isArray(ids) ? [...new Set(ids)] : []).flatMap((id: unknown) => byId.get(String(id)) ?? [])
+  return picked.length ? picked : otherwise
 }
 
 /**
@@ -945,8 +967,8 @@ export type LivePreviewOptions = {
   /** Called when Studio asks to highlight or clear a key in the preview. */
   onHighlight?: (key: string | null, opts: { scroll: boolean }) => void
   /**
-   * When set, automatically wires click-to-edit on `[data-copy-key]` and
-   * `[data-copy-src]` elements in `?hostalPreview=1` mode for this copy-set slug.
+   * When set, automatically wires click-to-edit on `[data-copy-key]`, `[data-copy-src]` and
+   * `[data-copy-items]` (the element around the items of an `items` entry) elements in `?hostalPreview=1` mode for this copy-set slug.
    */
   copySlug?: string
   /** Hostal site origin for resolving `/_media/*` URLs. */
@@ -964,7 +986,9 @@ function addPreviewStyles(id: string, rules: string[]): void {
   document.head?.appendChild(style)
 }
 
-const COPY_ELEMENTS = '[data-copy-key], [data-copy-src]'
+const COPY_ELEMENTS = '[data-copy-key], [data-copy-src], [data-copy-items]'
+const copyKeyOf = (el: Element | null | undefined) =>
+  el?.getAttribute('data-copy-key') || el?.getAttribute('data-copy-src') || el?.getAttribute('data-copy-items') || null
 /** An item Hostal has. Your built-in ones have no Hostal id, so clicking those does what it does on your site. */
 const ITEM_KEY = /^([a-z0-9]+(?:-[a-z0-9]+)*)\/([1-9]\d*)$/
 /** The last click an item answered: a page can connect to the preview more than once. */
@@ -1031,15 +1055,15 @@ function connectItems(hasCopy: boolean) {
 
 function ensureDomPreviewStyles(): void {
   addPreviewStyles(PREVIEW_STYLE_ID, [
-    '[data-copy-key], [data-copy-src] {',
+    `${COPY_ELEMENTS} {`,
     '  border-radius: 4px;',
     '  cursor: pointer;',
     '  transition: background-color 150ms ease;',
     '}',
-    '[data-copy-key]:hover, [data-copy-src]:hover {',
+    '[data-copy-key]:hover, [data-copy-src]:hover, [data-copy-items]:hover {',
     '  background-color: rgba(254, 240, 138, 0.45);',
     '}',
-    '[data-copy-key][data-hostal-active="true"], [data-copy-src][data-hostal-active="true"] {',
+    '[data-copy-key][data-hostal-active="true"], [data-copy-src][data-hostal-active="true"], [data-copy-items][data-hostal-active="true"] {',
     '  background-color: rgba(254, 240, 138, 0.62);',
     '}',
   ])
@@ -1100,8 +1124,8 @@ function inspectCopyElement(el: Element) {
 function setDomActiveKey(key: string | null, scroll: boolean): Element | null {
   if (typeof document === 'undefined') return null
   let firstMatch: Element | null = null
-  for (const el of document.querySelectorAll('[data-copy-key], [data-copy-src]')) {
-    const elKey = el.getAttribute('data-copy-key') || el.getAttribute('data-copy-src')
+  for (const el of document.querySelectorAll(COPY_ELEMENTS)) {
+    const elKey = copyKeyOf(el)
     // A list's own key lights up all of its cards (`key#item`).
     if (key !== null && (elKey === key || elKey?.startsWith(`${key}#`))) {
       el.setAttribute('data-hostal-active', 'true')
@@ -1224,7 +1248,7 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
       const item = (e.target as Element).closest('[data-hostal-item]')
       // An item of a shared collection inside this copy is the closer match (connectItems).
       if (item && item !== target && target.contains(item) && ITEM_KEY.test(item.getAttribute('data-hostal-item') ?? '')) return
-      const key = target.getAttribute('data-copy-key') || target.getAttribute('data-copy-src')
+      const key = copyKeyOf(target)
       if (!key) return
       e.preventDefault()
       e.stopPropagation()
@@ -1236,12 +1260,11 @@ export function connectLivePreview(opts: LivePreviewOptions): () => void {
       }
     }
     onDocMouseOver = (e: MouseEvent) => {
-      const target = (e.target as Element | null)?.closest('[data-copy-key], [data-copy-src]')
-      const key = target ? target.getAttribute('data-copy-key') || target.getAttribute('data-copy-src') : null
-      postHover(key || null, target)
+      const target = (e.target as Element | null)?.closest(COPY_ELEMENTS)
+      postHover(copyKeyOf(target), target)
     }
     onDocMouseOut = (e: MouseEvent) => {
-      const next = (e.relatedTarget as Element | null)?.closest?.('[data-copy-key], [data-copy-src]')
+      const next = (e.relatedTarget as Element | null)?.closest?.(COPY_ELEMENTS)
       if (!next) postHover(null)
     }
     document.addEventListener('click', onDocClick, true)
